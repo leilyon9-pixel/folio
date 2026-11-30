@@ -8,6 +8,8 @@ struct Notebook: View {
     let book: Book
     let onJump: (Place) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var failure: String?
     @Query private var notes: [MarginNote]
     @State private var yesterday = false
     @State private var editing: MarginNote?
@@ -42,6 +44,9 @@ struct Notebook: View {
                                 PDFShare(book: book, note: note)
                             }.buttonStyle(.borderless)
                         }.padding(.vertical, 5)
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("删除", systemImage: "trash", role: .destructive) { delete(note) }
+                        }
                     }
                 }
             }
@@ -50,7 +55,21 @@ struct Notebook: View {
             .sheet(item: $editing) { note in
                 NoteEditor(book: book, place: Place(note.chapterIndex, note.passageIndex), editing: note)
             }
+            .alert("笔记未删除", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("好") {}
+            } message: { Text(failure ?? "") }
         }
+    }
+
+    private func delete(_ note: MarginNote) {
+        let file = try? NotePDF.location(book: book, note: note)
+        context.delete(note)
+        do { try context.save() } catch {
+            context.rollback()
+            failure = error.localizedDescription
+            return
+        }
+        if let file { try? FileManager.default.removeItem(at: file) }
     }
 }
 
@@ -76,6 +95,8 @@ private struct PDFShare: View {
     }
 }
 struct NoteEditor: View {
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     let book: Book
     let place: Place
     var selection: String? = nil
@@ -244,14 +265,19 @@ private struct InkCanvas: UIViewRepresentable {
     }
 }
 
-@MainActor private enum NotePDF {
+@MainActor enum NotePDF {
+    /// The folder in Files that holds one book's note PDFs.
+    static func folder(title: String, key: String) -> URL {
+        let safe = String(title.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)).joined(separator: "-").prefix(48))
+        return URL.documentsDirectory.appendingPathComponent("间页笔记", isDirectory: true)
+            .appendingPathComponent("\(safe)-\(String(key.prefix(8)))", isDirectory: true)
+    }
+
     static func location(book: Book, note: MarginNote) throws -> URL {
-        let safe = String(book.title.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)).joined(separator: "-").prefix(48))
-        let folder = URL.documentsDirectory.appendingPathComponent("间页笔记", isDirectory: true)
-            .appendingPathComponent("\(safe)-\(String(book.id.prefix(8)))", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let directory = folder(title: book.title, key: book.id)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let key = note.key.replacingOccurrences(of: "/", with: "_")
-        return folder.appendingPathComponent("第\(note.chapterIndex+1)章-第\(note.passageIndex+1)段-\(key).pdf")
+        return directory.appendingPathComponent("第\(note.chapterIndex+1)章-第\(note.passageIndex+1)段-\(key).pdf")
     }
 
     static func write(book: Book, note: MarginNote, to url: URL) throws {

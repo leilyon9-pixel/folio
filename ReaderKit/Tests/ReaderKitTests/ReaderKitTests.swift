@@ -1,4 +1,5 @@
 import XCTest
+import ZIPFoundation
 @testable import ReaderKit
 
 final class ReaderKitTests: XCTestCase {
@@ -106,5 +107,61 @@ extension ReaderKitTests {
             XCTAssertThrowsError(try exchange.translations(from: header + invalid))
         }
         XCTAssertThrowsError(try exchange.translations(from: "[book b]\n[chapter 1]\n[p001]\n一"))
+    }
+
+    // MARK: - EPUB structure
+
+    private func epub(_ files: [String: String], spine: [String], toc: String? = nil) throws -> Data {
+        let archive = try Archive(data: Data(), accessMode: .create, pathEncoding: nil)
+        func add(_ path: String, _ text: String) throws {
+            let data = Data(text.utf8)
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(data.count)) { position, size in
+                data.subdata(in: Int(position)..<Int(position) + size)
+            }
+        }
+        try add("META-INF/container.xml", #"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#)
+        var manifest = files.keys.sorted().enumerated().map { #"<item id="f\#($0.offset)" href="\#($0.element)" media-type="application/xhtml+xml"/>"# }
+        let ids = Dictionary(uniqueKeysWithValues: files.keys.sorted().enumerated().map { ($0.element, "f\($0.offset)") })
+        if toc != nil { manifest.append(#"<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#) }
+        let itemrefs = spine.map { #"<itemref idref="\#(ids[$0]!)"/>"# }.joined()
+        try add("OPS/content.opf", #"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Book</dc:title></metadata><manifest>\#(manifest.joined())</manifest><spine\#(toc == nil ? "" : #" toc="ncx""#)>\#(itemrefs)</spine></package>"#)
+        if let toc { try add("OPS/toc.ncx", toc) }
+        for (path, body) in files {
+            try add("OPS/" + path, #"<?xml version="1.0"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Page</title></head><body>\#(body)</body></html>"#)
+        }
+        return try XCTUnwrap(archive.data)
+    }
+
+    func testEPUBDecodesHTMLNamedEntities() throws {
+        let data = try epub(["a.xhtml": "<h1>One</h1><p>It&rsquo;s here &mdash; caf&eacute; &amp; &lt;b&gt; &unknown; &#8220;x&#8221;</p>"], spine: ["a.xhtml"])
+        let book = try EPUBImport.book(data: data, id: "e", fallbackTitle: "e")
+        XCTAssertEqual(book.chapters[0].paragraphs, ["It’s here — café & <b> &unknown; “x”"])
+    }
+
+    func testSingleFileBookSplitsOnRepeatedChapterHeadings() throws {
+        let body = "<h1>Novel</h1><p>By someone</p><h2>Chapter 1</h2><p>a</p><h3>Note</h3><p>b</p><h2>Chapter 2</h2><p>c</p>"
+        let book = try EPUBImport.book(data: try epub(["all.xhtml": body], spine: ["all.xhtml"]), id: "s", fallbackTitle: "s")
+        XCTAssertEqual(book.chapters.map(\.title), ["Novel", "Chapter 1", "Chapter 2"])
+        XCTAssertEqual(book.chapters[1].paragraphs, ["a", "Note", "b"])
+    }
+
+    func testSubsectionHeadingsStayInsideTheirChapter() throws {
+        let body = "<h1>Only</h1><p>a</p><h3>s1</h3><p>b</p><h3>s2</h3><p>c</p>"
+        let book = try EPUBImport.book(data: try epub(["c.xhtml": body], spine: ["c.xhtml"]), id: "u", fallbackTitle: "u")
+        XCTAssertEqual(book.chapters.map(\.title), ["Only"])
+        XCTAssertEqual(book.chapters[0].paragraphs, ["a", "s1", "b", "s2", "c"])
+    }
+
+    func testTableOfContentsSplitsFilesAndJoinsContinuations() throws {
+        let files = [
+            "p0.xhtml": #"<h2 id="one">First</h2><p>a</p><h2 id="two">Second</h2><p>b</p>"#,
+            "p1.xhtml": "<p>still second</p>",
+            "p2.xhtml": "<h2>Third</h2><p>c</p>"
+        ]
+        let toc = #"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint><navLabel><text>First</text></navLabel><content src="p0.xhtml#one"/></navPoint><navPoint><navLabel><text>Second</text></navLabel><content src="p0.xhtml#two"/></navPoint><navPoint><navLabel><text>Third</text></navLabel><content src="p2.xhtml"/></navPoint></navMap></ncx>"#
+        let book = try EPUBImport.book(data: try epub(files, spine: ["p0.xhtml", "p1.xhtml", "p2.xhtml"], toc: toc), id: "t", fallbackTitle: "t")
+        XCTAssertEqual(book.chapters.map(\.title), ["First", "Second", "Third"])
+        XCTAssertEqual(book.chapters[1].paragraphs, ["b", "still second"])
+        XCTAssertEqual(book.chapters[2].paragraphs, ["c"])
     }
 }

@@ -9,10 +9,11 @@ struct JianyeApp: App {
         WindowGroup {
             GeometryReader { window in
                 let insets = window.safeAreaInsets
+                let width = window.size.width + insets.leading + insets.trailing
+                // Two columns need a landscape window wide enough for both; narrow split views keep the original alone.
                 Bookshelf()
                     .environment(\.landscapeReading,
-                                  window.size.width + insets.leading + insets.trailing >
-                                  window.size.height + insets.top + insets.bottom)
+                                  width > window.size.height + insets.top + insets.bottom && width >= 600)
                     .tint(Paper.tint)
             }.ignoresSafeArea(.keyboard).preferredColorScheme(theme == "夜读" ? .dark : .light)
         }
@@ -50,11 +51,14 @@ enum Paper {
 }
 
 struct Bookshelf: View {
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     @Environment(\.modelContext) private var context
     @Query(sort: \Volume.lastOpened, order: .reverse) private var volumes: [Volume]
     @State private var path: [String] = []
     @State private var importing = false
     @State private var message: String?
+    @State private var removing: Volume?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -106,6 +110,12 @@ struct Bookshelf: View {
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 }.padding(.vertical, 12).contentShape(Rectangle())
                             }.buttonStyle(.plain)
+                            .contextMenu {
+                                // The bundled sample is shelved again on launch, so it is not removable.
+                                if volume.key != BookSource.sampleKey {
+                                    Button("删除这本书", systemImage: "trash", role: .destructive) { removing = volume }
+                                }
+                            }
                             Divider()
                         }
                     }
@@ -143,10 +153,38 @@ struct Bookshelf: View {
                     }
                 } catch { message = error.localizedDescription }
             }
+            .confirmationDialog("删除《\(removing?.title ?? "")》？",
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible) {
+                Button("删除书籍、笔记和译文", role: .destructive) {
+                    if let removing { remove(removing) }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("本书的阅读进度、笔记 PDF 和导入的译文都会从这台设备上删除，无法恢复。生词本保留。")
+            }
             .alert("无法打开书架", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("好") {}
             } message: { Text(message ?? "") }
         }
+    }
+}
+
+extension Bookshelf {
+    private func remove(_ volume: Volume) {
+        let key = volume.key
+        let folder = NotePDF.folder(title: volume.title, key: key)
+        do {
+            try context.delete(model: MarginNote.self, where: #Predicate { $0.bookKey == key })
+            try context.delete(model: ChapterVersion.self, where: #Predicate { $0.bookKey == key })
+            context.delete(volume)
+            try context.save()
+        } catch {
+            context.rollback()
+            message = error.localizedDescription
+            return
+        }
+        try? FileManager.default.removeItem(at: folder)
     }
 }
 

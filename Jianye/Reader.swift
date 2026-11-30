@@ -346,6 +346,8 @@ private struct WordLookup {
 }
 
 private struct WordCard: View {
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     let lookup: WordLookup
     let bookTitle: String
     let chapterTitle: String
@@ -424,6 +426,9 @@ private struct SaveVocabularyButton: View {
 }
 
 struct VocabularyBook: View {
+    @Environment(\.modelContext) private var context
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     @Query(sort: \VocabularyEntry.added, order: .reverse) private var entries: [VocabularyEntry]
     @StateObject private var pronunciation = WordPronunciation()
 
@@ -448,6 +453,12 @@ struct VocabularyBook: View {
                         Text("\(entry.bookTitle) · \(entry.chapterTitle) · \(entry.source)")
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical, 6).listRowBackground(Paper.background)
+                    .swipeActions {
+                        Button("删除", systemImage: "trash", role: .destructive) {
+                            context.delete(entry)
+                            do { try context.save() } catch { context.rollback() }
+                        }
+                    }
                 }.scrollContentBackground(.hidden)
             }
         }
