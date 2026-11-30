@@ -1,0 +1,59 @@
+import SwiftUI
+import SwiftData
+import UniformTypeIdentifiers
+import ReaderKit
+
+struct ImportSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let onOpen: (String) -> Void
+    @State private var picking = false
+    @State private var operation: Task<Void, Never>?
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button { picking = true } label: { Label("从「文件」选择", systemImage: "folder") }
+                } footer: { Text("支持文字版 EPUB 和 TXT，单本最大 32 MB。") }
+                if let message {
+                    Section { Label(message, systemImage: "exclamationmark.circle").font(.callout) }
+                }
+            }
+            .disabled(operation != nil)
+            .safeAreaInset(edge: .bottom) {
+                if operation != nil {
+                    ProgressView("正在导入…").frame(maxWidth: .infinity).padding().background(.regularMaterial)
+                }
+            }
+            .navigationTitle("添加书籍").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { operation?.cancel(); dismiss() } } }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "epub") ?? .data, .plainText]) { result in
+                do {
+                    let url = try result.get()
+                    start { try await Task.detached(priority: .userInitiated) { try BookSource.local(url) }.value }
+                } catch {
+                    if (error as NSError).code != NSUserCancelledError { message = error.localizedDescription }
+                }
+            }
+            .onDisappear { operation?.cancel() }
+        }
+    }
+
+    private func start(_ load: @escaping () async throws -> Book) {
+        guard operation == nil else { return }
+        message = nil
+        operation = Task { @MainActor in
+            defer { operation = nil }
+            do {
+                let book = try await load()
+                try Task.checkCancellation()
+                let volume = try shelve(book, in: context)
+                onOpen(volume.key)
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
+            }
+        }
+    }
+}

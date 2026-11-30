@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio 壹页 · 全页设计稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e7e6de;color:#302f29;font:16px/1.6 system-ui,sans-serif}main{max-width:1240px;margin:auto;padding:4vw;display:grid;grid-template-columns:180px minmax(0,1fr);gap:4vw}nav{display:grid;align-content:start}nav strong{font:30px Georgia,serif;margin-bottom:18px}a{color:#375548;text-underline-offset:4px}nav a{text-decoration:none;padding:5px 12px;border-left:2px solid transparent}nav a[aria-current]{background:#d6dfd1;border-color:#375548}article{background:#f4f0e6;padding:clamp(20px,5vw,70px);min-height:68vh;border:1px solid #c9c7b9;box-shadow:0 12px 35px #38372b13}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}header,footer{font-size:14px;color:#566453;border-bottom:1px solid #c8c7b9;padding-bottom:12px}footer{margin-top:40px;border:0;border-top:1px solid #c8c7b9;padding-top:16px}h1,h2,blockquote,.english{font-family:Georgia,"Songti SC",serif;font-weight:500}h1{font-size:clamp(28px,4vw,48px);line-height:1.15}h2{font-size:26px}blockquote{border-left:3px solid #718673;margin:18px 0;padding:6px 20px;font-size:22px}.spread{display:grid;grid-template-columns:1fr 1fr;gap:32px}.english{font-size:24px}.zh{font:21px/1.8 "Songti SC",serif}.line,.row{border-bottom:1px solid #d2d0c4;padding:14px 0}.card{background:#e3e9dc;padding:18px 22px}.cover{display:flex;align-items:center;gap:24px}.cover img{width:23%;max-width:116px}.sheet{background:white;padding:28px;color:#252520}.phone{max-width:360px;margin:auto}.ink{font:italic 28px cursive;color:#365742;border-bottom:1px solid #b7beae;padding:28px 0}.action{display:inline-block;color:#fff;background:#375548;padding:8px 16px;border-radius:6px;text-decoration:none}small{color:#50604f}select{max-width:100%;padding:8px}button:focus-visible,a:focus-visible{outline:2px solid #27654d}@media(max-width:740px){main{display:block;padding:14px}nav{display:flex;overflow:auto;margin-bottom:14px;align-items:center}nav a,nav strong{white-space:nowrap}nav strong{font-size:21px;margin:0 10px 0 0}.spread{gap:15px}.english,.zh{font-size:18px}article{padding:20px}}
+</style><main><nav aria-label="设计稿目录"><strong>Folio 壹页</strong><a class="action" href="Folio-交互原型.html">从书架开始试用 →</a></nav><article id="screen"></article></main>
+<script>
+const en="After the rain, I folded the map along the river.",zh="雨停后，我沿着河流的走向折起地图。";
+const link=(id,label)=>'<a href="#'+id+'">'+label+'</a>';
+const row=(a,b)=>'<div class="row"><span>'+a+'</span><span>'+b+'</span></div>';
+const refs='<small>河岸手记　·　第一章　·　第 3 段</small>';
+const spread='<div class="spread"><section><small>原文</small><p class="english">'+en+'</p></section><section><small>译文</small><p class="zh">'+zh+'</p></section></div>';
+const screens=[
+['shelf','书架','Folio 壹页','<small>接着读</small><div class="cover"><img alt="瓦尔登湖首版扉页" src="Jianye/Assets.xcassets/WaldenCover.imageset/Walden.jpg"><div><h2>Walden</h2>Henry David Thoreau<p>第一章 · 第 1 段</p></div></div><h2>藏书</h2>'+row('河岸手记',link('reader','继续阅读'))+row('添加书籍',link('import','选择文件'))+row('生词本',link('words','查看'))],
+['import','添加书籍','添加书籍','<div class="card">从「文件」选择</div><p>支持文字版 EPUB 和 TXT，单本最大 32 MB。</p>'],
+['reader','横屏对读','沿河而行',refs+spread+row(link('contents','目录'),link('translate','章节文件'))+row(link('word','点词释义'),link('settings','阅读设置与笔记'))],
+['portrait','竖屏阅读','沿河而行','<div class="phone">'+refs+'<p class="english">'+en+'</p><footer>第 3 段 '+link('edit','写笔记')+'</footer></div>'],
+['contents','章节目录','目录',row('第一章　沿河而行','正在读')+row('第二章　过桥','›')+row('第三章　归途','›')],
+['settings','阅读设置','阅读设置与笔记',row('字号','小　 中 ✓　 大')+row('纸色','暖纸 ✓　灰绿　夜读')+row('手指圈选','关闭')+row('当前译本','我的译本')+row(link('notes','本书笔记'),link('edit','写笔记'))],
+['translate','章节翻译','章节翻译','<small>第一章　沿河而行</small>'+row('导出本章原文','TXT ↑')+row('选择译文文件','TXT ↓')+'<h2>粘贴译文</h2><blockquote>'+zh+'</blockquote>'+link('match','核对段落')],
+['match','译文核对','核对段落','<div class="card">已匹配 1 段</div>'+row('第 3 段',zh)+row('译本名称','我的译本')+link('reader','保存译文')],
+['word','点词释义','沿河而行','<p class="english">After the rain, I <u>folded</u> the map along the river.</p><div class="card"><h2>folded</h2><p>fold · 动词　折叠，对折</p>'+row('重听发音',link('words','加入生词本'))+'</div>'],
+['words','生词本','生词本','<h2>folded</h2><p>折叠，对折</p><blockquote>'+en+'</blockquote>'+refs+row('重听发音','♪')],
+['notes','本书笔记','本书笔记',row('全部 ✓','昨天修改')+'<blockquote>'+en+'</blockquote><p>沿河折图，也像把一段路收进纸里。</p>'+refs+row(link('edit','编辑'),link('reader','回到原段'))+link('pdf','查看 PDF')],
+['edit','键盘笔记','段落笔记',refs+'<blockquote>'+en+'</blockquote>'+row('键盘 ✓',link('ink','手写'))+'<p class="line">沿河折图，也像把一段路收进纸里。</p>'+link('notes','保存')],
+['ink','手写笔记','段落笔记',refs+'<blockquote>'+en+'</blockquote>'+row(link('edit','键盘'),'手写 ✓')+row('笔　　橡皮','手指　关')+'<div class="ink">along the river</div>'+link('notes','保存')],
+['pdf','笔记 PDF','笔记 PDF','<div class="sheet"><small>河岸手记 · 第一章 · 第 3 段</small><h2>段落笔记</h2><blockquote>'+en+'</blockquote><p>沿河折图，也像把一段路收进纸里。</p><div class="ink">along the river</div><footer>2026 年 11 月 30 日<span>1 / 1</span></footer></div>']
+];
+const nav=document.querySelector('nav');
+for(const [id,label] of screens)nav.insertAdjacentHTML('beforeend',link(id,label));
+function show(){const s=screens.find(s=>s[0]===location.hash.slice(1))||screens[0];for(const a of nav.querySelectorAll('a')){if(a.hash==='#'+s[0])a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}document.querySelector('article').innerHTML='<header><span>Folio 壹页</span><span>'+s[1]+'</span></header><h1>'+s[2]+'</h1>'+s[3]+'<footer><span>页面设计稿</span><span>'+ (screens.indexOf(s)+1)+' / '+screens.length+'</span></footer>'}
+onhashchange=show;show();
+</script></html>
