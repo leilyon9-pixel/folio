@@ -42,6 +42,10 @@
 			isa = PBXBuildFile;
 			productRef = A18E00000000000000000010;
 		};
+		A18E000000000000000000D0 /* InfoPlist.strings */ = {
+			isa = PBXBuildFile;
+			fileRef = A18E0000000000000000006C;
+		};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -100,7 +104,33 @@
 			path = Jianye.app;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
+		A18E0000000000000000006D /* en */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = en;
+			path = en.lproj/InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		A18E0000000000000000006E /* zh-Hans */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = "zh-Hans";
+			path = "zh-Hans.lproj/InfoPlist.strings";
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
+
+/* Begin PBXVariantGroup section */
+		A18E0000000000000000006C /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A18E0000000000000000006D,
+				A18E0000000000000000006E,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A18E00000000000000000008 /* Frameworks */ = {
@@ -133,6 +163,7 @@
 				A18E00000000000000000069,
 				A18E0000000000000000006A,
 				A18E0000000000000000006B,
+				A18E0000000000000000006C,
 			);
 			path = Jianye;
 			sourceTree = "<group>";
@@ -201,6 +232,7 @@
 			files = (
 				A18E000000000000000000CE,
 				A18E000000000000000000CF,
+				A18E000000000000000000D0,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -260,7 +292,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "壹页";
+				INFOPLIST_KEY_CFBundleDisplayName = "一页";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -286,7 +318,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "壹页";
+				INFOPLIST_KEY_CFBundleDisplayName = "一页";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

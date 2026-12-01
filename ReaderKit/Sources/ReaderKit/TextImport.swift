@@ -30,7 +30,7 @@ public enum TextImport {
 
     public static func chapters(_ text: String, named headings: [String] = []) throws -> [Chapter] {
         var result: [Chapter] = []
-        var title = "正文"
+        var title = L("正文", "Text")
         var rows: [String] = []
         var paragraphs: [String] = []
         let chapterPattern = #"^(?:(?:chapter|part|book)\s+(?:[0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.*|第[零〇一二三四五六七八九十百千万两0-9]+[章节卷部回].*)$"#

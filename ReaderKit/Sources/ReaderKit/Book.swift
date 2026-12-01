@@ -58,13 +58,13 @@ public enum BookError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .empty: return "没有找到可阅读的文字。请选用文字版 EPUB 或 TXT。"
-        case .unsupported: return "请选择无加密的 EPUB 文件或 TXT 文本。"
-        case .tooLarge: return "这本书超过导入容量。请使用较小的文字版文件。"
-        case .encoding: return "无法识别文字编码。请将 TXT 另存为 UTF-8 后再导入。"
-        case .invalidEPUB: return "EPUB 的目录或正文无法读取。请检查文件是否完整或受 DRM 保护。"
-        case .invalidLink: return "请输入以 https:// 开头的 EPUB 或 TXT 下载地址。"
-        case .download: return "书源暂时无法下载。请稍后重试，或将电子书下载到「文件」后导入。"
+        case .empty: return L("没有找到可阅读的文字。请选用文字版 EPUB 或 TXT。", "No readable text was found. Choose a text-based EPUB or TXT.")
+        case .unsupported: return L("请选择无加密的 EPUB 文件或 TXT 文本。", "Choose a DRM-free EPUB or a TXT file.")
+        case .tooLarge: return L("这本书超过导入容量。请使用较小的文字版文件。", "This book is too large to import. Use a smaller text-based file.")
+        case .encoding: return L("无法识别文字编码。请将 TXT 另存为 UTF-8 后再导入。", "Unrecognized text encoding. Save the TXT as UTF-8 and import it again.")
+        case .invalidEPUB: return L("EPUB 的目录或正文无法读取。请检查文件是否完整或受 DRM 保护。", "The EPUB contents could not be read. Check that the file is complete and not DRM-protected.")
+        case .invalidLink: return L("请输入以 https:// 开头的 EPUB 或 TXT 下载地址。", "Enter an EPUB or TXT download link starting with https://.")
+        case .download: return L("书源暂时无法下载。请稍后重试，或将电子书下载到「文件」后导入。", "The book could not be downloaded. Try again later, or save it to Files and import it from there.")
         }
     }
 }

@@ -16,7 +16,7 @@ public struct ChapterExchange {
     public func translations(from input: String) throws -> [Int: String] {
         let lines = TextImport.normalized(input).trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}").union(.whitespacesAndNewlines)).components(separatedBy: "\n")
         guard lines.prefix(2).joined(separator: "\n") == header else {
-            throw ExchangeError("书籍或章节标识不匹配。请保留导出文件开头的两行，并打开对应章节。")
+            throw ExchangeError(L("书籍或章节标识不匹配。请保留导出文件开头的两行，并打开对应章节。", "The book or chapter tag does not match. Keep the first two lines of the exported file and open the matching chapter."))
         }
         let originals = book.chapters[index].paragraphs
         var result: [Int: String] = [:]
@@ -33,16 +33,16 @@ public struct ChapterExchange {
             if marker.hasPrefix("[p"), marker.dropFirst(2).first?.isNumber == true {
                 guard marker.hasSuffix("]"), let number = Int(marker.dropFirst(2).dropLast()),
                       number > 0, number <= originals.count, seen.insert(number).inserted else {
-                    throw ExchangeError("无法匹配段落 \(marker)。请检查编号是否重复、越界或格式有误。")
+                    throw ExchangeError(L("无法匹配段落 \(marker)。请检查编号是否重复、越界或格式有误。", "Could not match paragraph \(marker). Check for duplicate, out-of-range or malformed numbers."))
                 }
                 finish()
                 current = number - 1
                 buffer.removeAll(keepingCapacity: true)
             } else if current != nil { buffer.append(line) }
-            else if !marker.isEmpty { throw ExchangeError("译文前缺少段落编号，例如 [p001]。") }
+            else if !marker.isEmpty { throw ExchangeError(L("译文前缺少段落编号，例如 [p001]。", "A translation is missing its paragraph number, such as [p001].")) }
         }
         finish()
-        guard !result.isEmpty else { throw ExchangeError("没有找到已翻译的段落。请保留编号，将原文替换成译文。") }
+        guard !result.isEmpty else { throw ExchangeError(L("没有找到已翻译的段落。请保留编号，将原文替换成译文。", "No translated paragraphs were found. Keep the numbers and replace the original text with the translation.")) }
         return result
     }
 }

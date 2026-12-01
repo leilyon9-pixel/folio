@@ -14,6 +14,11 @@ enum BookSource {
     ]
     static let openingTranslation = "写下这些文字，或者说写下其中大部分的时候，我独自住在林中，离最近的邻居也有一英里。那所房子是我亲手搭的，就在马萨诸塞州康科德镇的瓦尔登湖畔。我全靠双手劳动维持生计，在那里住了两年零两个月。如今，我又暂时寄居在文明生活之中了。"
 
+    /// The bundled sample is stored under its Chinese title; show it in the interface language.
+    static func shownTitle(key: String, title: String) -> String {
+        key == sampleKey ? L("瓦尔登湖", "Walden") : title
+    }
+
     static func sample() throws -> Book {
         guard let url = Bundle.main.url(forResource: "Walden", withExtension: "txt") else { throw BookError.empty }
         let text = TextImport.normalized(try String(contentsOf: url, encoding: .utf8))

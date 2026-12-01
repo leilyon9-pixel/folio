@@ -46,7 +46,7 @@ public enum EPUBImport {
             guard !page.paragraphs.isEmpty else { continue }
             let pieces = contents == nil ? sections(byHeadings: page) : sections(page, targets: targets)
             for piece in pieces {
-                let title = piece.title ?? page.headings.first?.title ?? page.fields["title"] ?? "第 \(chapters.count + 1) 节"
+                let title = piece.title ?? page.headings.first?.title ?? page.fields["title"] ?? L("第 \(chapters.count + 1) 节", "Section \(chapters.count + 1)")
                 var paragraphs = Array(page.paragraphs[piece.range])
                 if paragraphs.count > 1, paragraphs.first?.caseInsensitiveCompare(title) == .orderedSame {
                     paragraphs.removeFirst()
@@ -95,7 +95,7 @@ public enum EPUBImport {
             let parts = entry.href.components(separatedBy: "#")
             let fragment = parts.count > 1 ? parts[1].removingPercentEncoding : nil
             let title = entry.label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            result[file, default: []].append((title.isEmpty ? "第 \(count + 1) 节" : title, fragment))
+            result[file, default: []].append((title.isEmpty ? L("第 \(count + 1) 节", "Section \(count + 1)") : title, fragment))
             count += 1
         }
         return count >= 2 ? result : nil

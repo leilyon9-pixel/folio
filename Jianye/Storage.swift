@@ -7,6 +7,7 @@ import CryptoKit
     @Attribute(.unique) var key: String
     var word: String
     var meaning: String?
+    var contextMeaning: String?
     var sentence: String
     var bookTitle: String
     var chapterTitle: String
@@ -14,10 +15,11 @@ import CryptoKit
     var added: Date
 
     init(key: String, word: String, meaning: String?, sentence: String, bookTitle: String,
-         chapterTitle: String, source: String) {
+         chapterTitle: String, source: String, contextMeaning: String? = nil) {
         self.key = key
         self.word = word
         self.meaning = meaning
+        self.contextMeaning = contextMeaning
         self.sentence = sentence
         self.bookTitle = bookTitle
         self.chapterTitle = chapterTitle

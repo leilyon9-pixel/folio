@@ -53,36 +53,45 @@ enum Paper {
 struct Bookshelf: View {
     // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
     @AppStorage("reader.paper") private var paper = "暖纸"
+    // Observing the language redraws the shelf when it changes in Settings.
+    @AppStorage(UILanguage.storageKey) private var language = UILanguage.system.rawValue
     @Environment(\.modelContext) private var context
     @Query(sort: \Volume.lastOpened, order: .reverse) private var volumes: [Volume]
-    @State private var path: [String] = []
+    @State private var path: [String]
     @State private var importing = false
     @State private var message: String?
     @State private var removing: Volume?
+
+    init() {
+        // Reopen the book that was on screen when the app last quit, at its saved passage.
+        let open = UserDefaults.standard.string(forKey: ReadingSession.openBookKey) ?? ""
+        _path = State(initialValue: open.isEmpty ? [] : [open])
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("Folio 壹页")
+                    Text(L("一页", "Folio"))
                         .font(.system(.largeTitle, design: .serif, weight: .medium))
                         .foregroundStyle(Paper.ink)
                         .accessibilityAddTraits(.isHeader)
                     Divider()
                     if let current = volumes.first {
-                        Text("接着读").font(.headline)
+                        Text(L("接着读", "Continue reading")).font(.headline)
                         NavigationLink(value: current.key) {
                             HStack(spacing: 22) {
                                 BookCover(volume: current).frame(width: 83, height: 134)
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text(current.title).font(.system(.title, design: .serif, weight: .semibold))
+                                    Text(current.shownTitle).font(.system(.title, design: .serif, weight: .semibold))
                                     if !current.author.isEmpty {
                                         Text(current.author).font(.subheadline).foregroundStyle(.secondary)
                                     }
-                                    Text("第 \(current.chapterIndex + 1) 章 · 第 \(current.passageIndex + 1) 段")
+                                    Text(L("第 \(current.chapterIndex + 1) 章 · 第 \(current.passageIndex + 1) 段",
+                                           "Chapter \(current.chapterIndex + 1) · Passage \(current.passageIndex + 1)"))
                                         .font(.subheadline.monospacedDigit())
                                         .foregroundStyle(.secondary)
-                                    Label("继续阅读", systemImage: "book.pages").font(.subheadline.weight(.medium))
+                                    Label(L("继续阅读", "Resume"), systemImage: "book.pages").font(.subheadline.weight(.medium))
                                         .foregroundStyle(Paper.tint).padding(.top, 8)
                                 }
                                 Spacer(minLength: 0)
@@ -93,9 +102,10 @@ struct Bookshelf: View {
                         .buttonStyle(.plain)
                     }
                     HStack {
-                        Text("藏书").font(.headline)
+                        Text(L("藏书", "Library")).font(.headline)
                         Spacer()
-                        Text("\(volumes.count) 本").font(.subheadline).foregroundStyle(.secondary)
+                        Text(L("\(volumes.count) 本", volumes.count == 1 ? "1 book" : "\(volumes.count) books"))
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                     VStack(spacing: 0) {
                         ForEach(volumes) { volume in
@@ -103,8 +113,10 @@ struct Bookshelf: View {
                                 HStack(spacing: 16) {
                                     BookCover(volume: volume).frame(width: 40, height: 61)
                                     VStack(alignment: .leading, spacing: 5) {
-                                        Text(volume.title).font(.headline)
-                                        Text("\(volume.chapterCount) 个章节").font(.subheadline).foregroundStyle(.secondary)
+                                        Text(volume.shownTitle).font(.headline)
+                                        Text(L("\(volume.chapterCount) 个章节",
+                                               volume.chapterCount == 1 ? "1 chapter" : "\(volume.chapterCount) chapters"))
+                                            .font(.subheadline).foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
@@ -113,29 +125,36 @@ struct Bookshelf: View {
                             .contextMenu {
                                 // The bundled sample is shelved again on launch, so it is not removable.
                                 if volume.key != BookSource.sampleKey {
-                                    Button("删除这本书", systemImage: "trash", role: .destructive) { removing = volume }
+                                    Button(L("删除这本书", "Delete Book"), systemImage: "trash", role: .destructive) { removing = volume }
                                 }
                             }
                             Divider()
                         }
                     }
                     Button { importing = true } label: {
-                        Label("添加书籍", systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 44)
+                        Label(L("添加书籍", "Add Book"), systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.bordered)
                 }
                 .frame(maxWidth: 740).padding(.horizontal, 22).padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
-            .background(Paper.background).navigationTitle("书架")
+            .background(Paper.background).navigationTitle(L("书架", "Bookshelf"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink("生词本") { VocabularyBook() }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink { Profile() } label: { Label(L("我的", "Me"), systemImage: "person.crop.circle") }
+                    NavigationLink { AppSettings() } label: { Label(L("设置", "Settings"), systemImage: "gearshape") }
                 }
             }
             .navigationDestination(for: String.self) { key in
                 if let volume = volumes.first(where: { $0.key == key }) {
                     BookDestination(volume: volume)
+                } else {
+                    // The book reopened at launch was removed; fall back to the shelf.
+                    Color.clear.onAppear {
+                        path.removeAll()
+                        ReadingSession.close()
+                    }
                 }
             }
             .sheet(isPresented: $importing) {
@@ -153,20 +172,119 @@ struct Bookshelf: View {
                     }
                 } catch { message = error.localizedDescription }
             }
-            .confirmationDialog("删除《\(removing?.title ?? "")》？",
+            .confirmationDialog(L("删除《\(removing?.shownTitle ?? "")》？", "Delete “\(removing?.shownTitle ?? "")”?"),
                                 isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                                 titleVisibility: .visible) {
-                Button("删除书籍、笔记和译文", role: .destructive) {
+                Button(L("删除书籍、笔记和译文", "Delete Book, Notes and Translations"), role: .destructive) {
                     if let removing { remove(removing) }
                 }
-                Button("取消", role: .cancel) {}
+                Button(L("取消", "Cancel"), role: .cancel) {}
             } message: {
-                Text("本书的阅读进度、笔记 PDF 和导入的译文都会从这台设备上删除，无法恢复。生词本保留。")
+                Text(L("本书的阅读进度、笔记 PDF 和导入的译文都会从这台设备上删除，无法恢复。生词本保留。",
+                       "Reading progress, note PDFs and imported translations for this book will be removed from this device. This cannot be undone. Your vocabulary is kept."))
             }
-            .alert("无法打开书架", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                Button("好") {}
+            .alert(L("无法打开书架", "Couldn’t Open Bookshelf"), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button(L("好", "OK")) {}
             } message: { Text(message ?? "") }
         }
+    }
+}
+
+/// Remembers which book is on screen so the next launch can return to it.
+enum ReadingSession {
+    static let openBookKey = "reader.openBook"
+    static func open(_ key: String) { UserDefaults.standard.set(key, forKey: openBookKey) }
+    static func close() { UserDefaults.standard.removeObject(forKey: openBookKey) }
+}
+
+/// Names for the reading options; the stored values stay the same in either language.
+enum ReadingOptions {
+    static let papers = ["暖纸", "灰绿", "夜读"]
+    static func paperName(_ value: String) -> String {
+        switch value {
+        case "灰绿": L("灰绿", "Sage")
+        case "夜读": L("夜读", "Night")
+        default: L("暖纸", "Warm Paper")
+        }
+    }
+    static var sizes: [String] { [L("小", "Small"), L("标准", "Standard"), L("大", "Large"), L("特大", "Extra Large")] }
+}
+
+extension Volume {
+    var shownTitle: String { BookSource.shownTitle(key: key, title: title) }
+}
+
+struct Profile: View {
+    @AppStorage("reader.paper") private var paper = "暖纸"
+    @AppStorage(UILanguage.storageKey) private var language = UILanguage.system.rawValue
+    @Query private var volumes: [Volume]
+    @Query private var words: [VocabularyEntry]
+    @Query private var notes: [MarginNote]
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 0) {
+                    stat(volumes.count, L("藏书", "Books"))
+                    stat(notes.count, L("笔记", "Notes"))
+                    stat(words.count, L("生词", "Words"))
+                }.padding(.vertical, 8)
+            }
+            Section {
+                NavigationLink { VocabularyBook() } label: {
+                    LabeledContent {
+                        Text("\(words.count)").monospacedDigit()
+                    } label: {
+                        Label(L("生词本", "Vocabulary"), systemImage: "bookmark")
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden).background(Paper.background)
+        .navigationTitle(L("我的", "Me"))
+    }
+
+    private func stat(_ value: Int, _ title: String) -> some View {
+        VStack(spacing: 4) {
+            Text("\(value)").font(.system(.title2, design: .serif, weight: .semibold)).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+}
+
+struct AppSettings: View {
+    @AppStorage(UILanguage.storageKey) private var language = UILanguage.system.rawValue
+    @AppStorage("reader.typeSize") private var typeSize = 1
+    @AppStorage("reader.paper") private var paper = "暖纸"
+
+    var body: some View {
+        Form {
+            Section(L("语言", "Language")) {
+                Picker(L("界面语言", "Interface Language"), selection: $language) {
+                    Text(L("跟随系统", "System")).tag(UILanguage.system.rawValue)
+                    Text(verbatim: "中文").tag(UILanguage.chinese.rawValue)
+                    Text(verbatim: "English").tag(UILanguage.english.rawValue)
+                }
+            }
+            Section(L("阅读", "Reading")) {
+                Picker(L("字号", "Text Size"), selection: $typeSize) {
+                    ForEach(Array(ReadingOptions.sizes.enumerated()), id: \.offset) { index, name in
+                        Text(name).tag(index)
+                    }
+                }
+                Picker(L("纸色", "Paper"), selection: $paper) {
+                    ForEach(ReadingOptions.papers, id: \.self) { Text(ReadingOptions.paperName($0)).tag($0) }
+                }
+            }
+            Section {
+                NavigationLink(L("本句释义", "Sentence Gloss")) { GlossSettings() }
+            } footer: {
+                Text(L("填入自己的 Anthropic API Key 后，可解释单词在当前句子里的意思。",
+                       "Add your own Anthropic API key to explain what a word means in its sentence."))
+            }
+        }
+        .scrollContentBackground(.hidden).background(Paper.background)
+        .navigationTitle(L("设置", "Settings"))
     }
 }
 
@@ -214,9 +332,12 @@ private struct BookDestination: View {
     var body: some View {
         Group {
             if let book { Reader(volume: volume, book: book) }
-            else if let error { ContentUnavailableView("无法打开书籍", systemImage: "book.closed", description: Text(error)) }
-            else { ProgressView("打开书籍…") }
+            else if let error { ContentUnavailableView(L("无法打开书籍", "Couldn’t Open Book"), systemImage: "book.closed", description: Text(error)) }
+            else { ProgressView(L("打开书籍…", "Opening book…")) }
         }
+        .onAppear { ReadingSession.open(volume.key) }
+        // Leaving the reader returns the next launch to the shelf; quitting from inside it does not.
+        .onDisappear { ReadingSession.close() }
         .task(id: volume.key) {
             do { book = try volume.open() } catch { self.error = error.localizedDescription }
         }
