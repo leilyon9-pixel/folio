@@ -37,6 +37,11 @@ enum BookSource {
         return try parse(Data(contentsOf: url, options: .mappedIfSafe), name: url.lastPathComponent)
     }
 
+    /// A downloaded EPUB, e.g. from the public-domain library.
+    static func epub(_ data: Data, name: String) throws -> Book {
+        try parse(data, name: name)
+    }
+
     private static func parse(_ data: Data, name: String) throws -> Book {
         guard data.count <= limit else { throw BookError.tooLarge }
         let id = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

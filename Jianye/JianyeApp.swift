@@ -277,10 +277,10 @@ struct AppSettings: View {
                 }
             }
             Section {
-                NavigationLink(L("本句释义", "Sentence Gloss")) { GlossSettings() }
+                NavigationLink(L("账户与云端", "Account & Cloud")) { CloudSettings() }
             } footer: {
-                Text(L("填入自己的 Anthropic API Key 后，可解释单词在当前句子里的意思。",
-                       "Add your own Anthropic API key to explain what a word means in its sentence."))
+                Text(L("用 Apple 登录后，可使用本句释义、整本翻译和公版书库。",
+                       "Sign in with Apple to explain words in context, translate whole books and use the public-domain library."))
             }
         }
         .scrollContentBackground(.hidden).background(Paper.background)

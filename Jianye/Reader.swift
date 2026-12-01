@@ -22,10 +22,9 @@ struct Reader: View {
     @StateObject private var pronunciation = WordPronunciation()
     @State private var lookup: WordLookup?
     @State private var glosses: [String: Gloss] = [:]
-    @AppStorage("gloss.model") private var glossModel = ContextGloss.Model.opus.rawValue
     @AppStorage("gloss.auto") private var glossAuto = false
     @ScaledMetric(relativeTo: .body) private var baseSize = 21.0
-    private enum Panel: Int, Identifiable { case contents, notebook, editor, exchange, gloss; var id: Self { self } }
+    private enum Panel: Int, Identifiable { case contents, notebook, editor, exchange, gloss, cloud; var id: Self { self } }
 
     init(volume: Volume, book: Book) {
         self.volume = volume
@@ -50,6 +49,7 @@ struct Reader: View {
             if let translation { passage(translation, side: edition?.name ?? L("示例译文", "Sample translation")) }
             else {
                 Text(L("本段尚无译文", "No translation for this passage yet.")).foregroundStyle(.secondary)
+                Button(L("整本翻译", "Translate Whole Book")) { sheet = .cloud }
                 Button(L("导入章节译文", "Import Chapter Translation")) { sheet = .exchange }
             }
         }
@@ -63,7 +63,7 @@ struct Reader: View {
                           let tapped = WordLookup(key: key, word: word, meaning: ChineseDictionary.definition(for: word),
                                                   sentence: sentence, source: side, screenY: screenY)
                           lookup = tapped
-                          if glossAuto, GlossKey.load() != nil { explain(tapped) }
+                          if glossAuto, CloudToken.load() != nil { explain(tapped) }
                       },
                       missed: { fraction in pageTap(at: fraction) }) { excerpt in
             selectedQuote = "\(side) · \(excerpt)"
@@ -178,6 +178,7 @@ struct Reader: View {
                 Button { sheet = .exchange } label: { Label(L("章节文件", "Chapter Files"), systemImage: "doc.on.doc") }
                 Menu {
                     Button { sheet = .notebook } label: { Label(L("本书笔记", "Notes in This Book"), systemImage: "note.text") }
+                    Button { sheet = .cloud } label: { Label(L("整本翻译", "Translate Whole Book"), systemImage: "character.book.closed.zh") }
                     Picker(L("字号", "Text Size"), selection: $typeSize) {
                         ForEach(Array(ReadingOptions.sizes.enumerated()), id: \.offset) { index, name in
                             Text(name).tag(index)
@@ -222,9 +223,11 @@ struct Reader: View {
                 ChapterFiles(book: book, index: place.chapter, volume: volume, versions: editions)
             case .gloss:
                 NavigationStack {
-                    GlossSettings()
+                    CloudSettings()
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { sheet = nil } } }
                 }
+            case .cloud:
+                CloudTranslation(volume: volume, book: book)
             }
         }
         .onAppear { volume.lastOpened = .now }
@@ -240,9 +243,10 @@ struct Reader: View {
         }
     }
 
-    // The same word in the same sentence gets one request per model; the answer is reused on later taps.
+    // The same word in the same sentence gets one request; the answer is reused on later taps
+    // (and the server reuses it for every reader).
     private func glossID(_ lookup: WordLookup) -> String {
-        [glossModel, lookup.word.lowercased(), lookup.sentence].joined(separator: "\u{1f}")
+        [lookup.word.lowercased(), lookup.sentence].joined(separator: "\u{1f}")
     }
 
     private func explain(_ lookup: WordLookup) {
@@ -251,15 +255,18 @@ struct Reader: View {
         case .loading, .text: return
         case .failed, nil: break
         }
-        guard let key = GlossKey.load() else { sheet = .gloss; return }
+        guard CloudToken.load() != nil else { sheet = .gloss; return }
         glosses[id] = .loading
-        let client = ContextGloss(apiKey: key, model: ContextGloss.Model(rawValue: glossModel) ?? .opus)
         let entryKey = lookup.key
         Task {
             do {
-                let text = try await client.explain(word: lookup.word, sentence: lookup.sentence)
+                let text = try await CloudAPI().explain(word: lookup.word, sentence: lookup.sentence)
                 glosses[id] = .text(text)
                 attach(text, toVocabulary: entryKey)
+            } catch CloudError.signedOut {
+                CloudToken.delete()
+                glosses[id] = nil
+                sheet = .gloss
             } catch {
                 glosses[id] = .failed(error.localizedDescription)
             }
@@ -559,66 +566,6 @@ private struct SaveVocabularyButton: View {
         .alert(L("生词未保存", "Word Not Saved"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button(L("好", "OK")) {}
         } message: { Text(failure ?? "") }
-    }
-}
-
-struct GlossSettings: View {
-    @AppStorage("gloss.model") private var model = ContextGloss.Model.opus.rawValue
-    @AppStorage("gloss.auto") private var automatic = false
-    @State private var draft = ""
-    @State private var stored = GlossKey.load() != nil
-    @State private var status: String?
-    @State private var testing = false
-
-    var body: some View {
-        Form {
-            Section {
-                if stored {
-                    LabeledContent("API Key", value: L("已保存在本机钥匙串", "Saved in this device’s keychain"))
-                    Button(L("删除 API Key", "Delete API Key"), role: .destructive) {
-                        GlossKey.delete()
-                        stored = false
-                        status = nil
-                    }
-                } else {
-                    SecureField("sk-ant-…", text: $draft)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(L("保存", "Save")) {
-                        stored = GlossKey.save(draft)
-                        status = stored ? nil : L("保存失败，请检查输入。", "Couldn’t save. Check the key.")
-                        if stored { draft = "" }
-                    }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            } header: { Text("Anthropic API Key") } footer: {
-                Text(L("在 platform.claude.com 创建 Key。费用由你的 Anthropic 账户支付，Key 只保存在这台设备上。", "Create a key at platform.claude.com. Usage is billed to your Anthropic account, and the key stays on this device."))
-            }
-            Section {
-                Picker(L("模型", "Model"), selection: $model) {
-                    ForEach(ContextGloss.Model.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                Toggle(L("点词时自动获取", "Explain on Tap"), isOn: $automatic)
-            } footer: {
-                Text(L("关闭自动获取时，在释义小窗点「本句释义」才会发送请求。Haiku 最便宜也最快，Opus 解释最细。", "When this is off, a request is sent only when you tap “Explain in Sentence”. Haiku is cheapest and fastest; Opus explains in the most detail."))
-            }
-            Section {
-                Button(testing ? L("正在测试…", "Testing…") : L("测试连接", "Test Connection")) { Task { await test() } }
-                    .disabled(!stored || testing)
-                if let status { Text(verbatim: status).font(.callout) }
-            } footer: {
-                Text(L("获取本句释义时，所点的单词和它所在的句子会发送给 Anthropic，不会发送其他内容。", "Only the tapped word and its sentence are sent to Anthropic."))
-            }
-        }
-        .navigationTitle(L("本句释义", "Sentence Gloss"))
-    }
-
-    private func test() async {
-        guard let key = GlossKey.load() else { stored = false; return }
-        testing = true
-        defer { testing = false }
-        let client = ContextGloss(apiKey: key, model: ContextGloss.Model(rawValue: model) ?? .opus)
-        do {
-            status = try await client.explain(word: "runs", sentence: "The path runs along the river.")
-        } catch { status = error.localizedDescription }
     }
 }
 

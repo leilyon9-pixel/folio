@@ -44,6 +44,8 @@ import CryptoKit
     var chapterIndex: Int
     var passageIndex: Int
     var lastOpened: Date
+    /// Set for books from the public-domain library, so the server can treat them as public domain.
+    var gutenbergID: Int?
     @Attribute(.externalStorage) var content: Data
 
     init(_ book: Book) throws {
