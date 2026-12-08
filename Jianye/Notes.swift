@@ -29,7 +29,7 @@ struct Notebook: View {
                     Text(L("昨天", "Yesterday")).tag(true)
                 }.pickerStyle(.segmented)
                 let filtered = notes.filter { !yesterday || Calendar.current.isDateInYesterday($0.modified) }
-                if filtered.isEmpty { Text(yesterday ? L("昨天没有修改过笔记", "No notes were edited yesterday.") : L("在正文上长按一句话，或按住拖过一段文字，就可以写下第一条笔记；也可以用 Apple Pencil 圈选。", "Press and hold a sentence, or hold and drag across some text, to write your first note. You can also circle text with Apple Pencil.")).foregroundStyle(.secondary) }
+                if filtered.isEmpty { Text(yesterday ? L("昨天没有修改过笔记", "No notes were edited yesterday.") : L("在正文上按住一个词即可选中，按住拖动可选更多，按住后画个圈可圈住一段，再点菜单里的「写笔记」。也可以点底栏「圈选」直接用手指圈，Apple Pencil 随时可圈。", "Press and hold a word to select it, drag to select more, or hold and draw a loop to circle a passage, then tap “Write Note”. You can also tap “Circle” to circle with a finger; Apple Pencil can circle any time.")).foregroundStyle(.secondary) }
                 ForEach(filtered) { note in
                     let place = Place(note.chapterIndex, note.passageIndex)
                     if book.contains(place) {
