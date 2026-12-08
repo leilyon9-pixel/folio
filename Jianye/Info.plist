@@ -3,4 +3,8 @@
 <plist version="1.0"><dict>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+    <!-- TESTING ONLY: lets the app reach the backend over plain HTTP on its IP. Remove once the server has an
+         HTTPS domain; App Review rejects unexplained arbitrary loads. -->
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict></plist>

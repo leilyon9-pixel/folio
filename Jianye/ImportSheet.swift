@@ -13,22 +13,27 @@ struct ImportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
-                    Button { picking = true } label: { Label("从「文件」选择", systemImage: "folder") }
-                } footer: { Text("支持文字版 EPUB 和 TXT，单本最大 32 MB。") }
+                    Button { picking = true } label: { Label(L("从「文件」选择", "Choose from Files"), systemImage: "folder") }
+                } footer: { Text(L("支持文字版 EPUB 和 TXT，单本最大 32 MB。", "Text-based EPUB and TXT files up to 32 MB.")) }
+                Section {
+                    NavigationLink { CatalogSearch(onOpen: onOpen) } label: {
+                        Label(L("公版书库", "Public-Domain Library"), systemImage: "building.columns")
+                    }
+                } footer: { Text(L("四万多本无版权的英文经典，可直接下载，已有译文的书不占翻译额度。", "Over 40,000 public-domain English classics. Books that already have translations don’t use your allowance.")) }
                 if let message {
                     Section { Label(message, systemImage: "exclamationmark.circle").font(.callout) }
                 }
-            }
+            }.paperRows() }.paperList()
             .disabled(operation != nil)
             .safeAreaInset(edge: .bottom) {
                 if operation != nil {
-                    ProgressView("正在导入…").frame(maxWidth: .infinity).padding().background(.regularMaterial)
+                    ProgressView(L("正在导入…", "Importing…")).frame(maxWidth: .infinity).padding().background(.regularMaterial)
                 }
             }
-            .navigationTitle("添加书籍").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { operation?.cancel(); dismiss() } } }
+            .navigationTitle(L("添加书籍", "Add Book")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("关闭", "Close")) { operation?.cancel(); dismiss() } } }
             .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "epub") ?? .data, .plainText]) { result in
                 do {
                     let url = try result.get()

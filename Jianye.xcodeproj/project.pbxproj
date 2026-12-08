@@ -18,6 +18,10 @@
 			isa = PBXBuildFile;
 			fileRef = A18E00000000000000000066;
 		};
+		A18E000000000000000000E1 /* Cloud.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A18E000000000000000000E0;
+		};
 		A18E000000000000000000CB /* ImportSheet.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = A18E00000000000000000067;
@@ -42,6 +46,10 @@
 			isa = PBXBuildFile;
 			productRef = A18E00000000000000000010;
 		};
+		A18E000000000000000000D0 /* InfoPlist.strings */ = {
+			isa = PBXBuildFile;
+			fileRef = A18E0000000000000000006C;
+		};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -61,6 +69,18 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			path = "BookSource.swift";
+			sourceTree = "<group>";
+		};
+		A18E000000000000000000E0 /* Cloud.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Cloud.swift";
+			sourceTree = "<group>";
+		};
+		A18E000000000000000000E2 /* Jianye.entitlements */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = "Jianye.entitlements";
 			sourceTree = "<group>";
 		};
 		A18E00000000000000000067 /* ImportSheet.swift */ = {
@@ -100,7 +120,33 @@
 			path = Jianye.app;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
+		A18E0000000000000000006D /* en */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = en;
+			path = en.lproj/InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		A18E0000000000000000006E /* zh-Hans */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = "zh-Hans";
+			path = "zh-Hans.lproj/InfoPlist.strings";
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
+
+/* Begin PBXVariantGroup section */
+		A18E0000000000000000006C /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A18E0000000000000000006D,
+				A18E0000000000000000006E,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A18E00000000000000000008 /* Frameworks */ = {
@@ -129,10 +175,13 @@
 				A18E00000000000000000065,
 				A18E00000000000000000066,
 				A18E00000000000000000067,
+				A18E000000000000000000E0,
+				A18E000000000000000000E2,
 				A18E00000000000000000068,
 				A18E00000000000000000069,
 				A18E0000000000000000006A,
 				A18E0000000000000000006B,
+				A18E0000000000000000006C,
 			);
 			path = Jianye;
 			sourceTree = "<group>";
@@ -201,6 +250,7 @@
 			files = (
 				A18E000000000000000000CE,
 				A18E000000000000000000CF,
+				A18E000000000000000000D0,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -215,6 +265,7 @@
 				A18E000000000000000000C9,
 				A18E000000000000000000CA,
 				A18E000000000000000000CB,
+				A18E000000000000000000E1,
 				A18E000000000000000000CC,
 				A18E000000000000000000CD,
 			);
@@ -233,6 +284,7 @@
 				SWIFT_VERSION = 5.0;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				ENABLE_TESTABILITY = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 			};
@@ -258,8 +310,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "壹页";
+				INFOPLIST_KEY_CFBundleDisplayName = "一页";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -281,10 +334,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Jianye/Jianye.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = YOUR_TEAM_ID;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "壹页";
+				INFOPLIST_KEY_CFBundleDisplayName = "一页";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

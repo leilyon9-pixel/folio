@@ -15,13 +15,24 @@ struct Reader: View {
     @State private var message: String?
     @AppStorage("reader.typeSize") private var typeSize = 1
     @AppStorage("reader.paper") private var theme = "暖纸"
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
     @Query private var versions: [ChapterVersion]
     @State private var selectedQuote: String?
+    @State private var quoteByPencil = false
     @State private var circleFinger = false
+    @State private var forward = true
+    /// Navigation and the bottom bar; hidden while reading, shown by a tap in the middle of the page.
+    /// Starts hidden: the bar floats over the top of the page, so showing it on entry would cover the chapter title.
+    @State private var chrome = false
     @StateObject private var pronunciation = WordPronunciation()
     @State private var lookup: WordLookup?
+    @State private var glosses: [String: Gloss] = [:]
+    @AppStorage("gloss.auto") private var glossAuto = false
+    @AppStorage(ChapterTranslator.autoKey) private var autoTranslate = true
+    @StateObject private var translator = ChapterTranslator()
+    @StateObject private var account = CloudAccount.shared
     @ScaledMetric(relativeTo: .body) private var baseSize = 21.0
-    private enum Panel: Int, Identifiable { case contents, notebook, editor, exchange; var id: Self { self } }
+    private enum Panel: Int, Identifiable { case contents, notebook, editor, exchange, gloss, cloud; var id: Self { self } }
 
     init(volume: Volume, book: Book) {
         self.volume = volume
@@ -42,11 +53,12 @@ struct Reader: View {
     }
     private var translated: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ColumnLabel(title: edition.map { "译文 · " + $0.name } ?? "译文", language: nil)
-            if let translation { passage(translation, side: edition?.name ?? "示例译文") }
+            ColumnLabel(title: edition.map { L("译文", "Translation") + " · " + $0.name } ?? L("译文", "Translation"), language: nil)
+            if let translation { passage(translation, side: edition?.name ?? L("示例译文", "Sample translation")) }
             else {
-                Text("本段尚无译文").foregroundStyle(.secondary)
-                Button("导入章节译文") { sheet = .exchange }
+                Text(L("本段尚无译文", "No translation for this passage yet.")).foregroundStyle(.secondary)
+                Button(L("整本翻译", "Translate Whole Book")) { sheet = .cloud }
+                Button(L("导入章节译文", "Import Chapter Translation")) { sheet = .exchange }
             }
         }
     }
@@ -56,10 +68,14 @@ struct Reader: View {
                       pronounce: { word, sentence, screenY in
                           pronunciation.play(word)
                           let key = VocabularyEntry.identity(book: book.id, place: place, source: side, word: word, sentence: sentence)
-                          lookup = WordLookup(key: key, word: word, meaning: ChineseDictionary.definition(for: word),
-                                              sentence: sentence, source: side, screenY: screenY)
-                      }) { excerpt in
+                          let tapped = WordLookup(key: key, word: word, meaning: ChineseDictionary.definition(for: word),
+                                                  sentence: sentence, source: side, screenY: screenY)
+                          lookup = tapped
+                          if glossAuto, CustomModel.active != nil || CloudToken.load() != nil { explain(tapped) }
+                      },
+                      missed: { fraction in pageTap(at: fraction) }) { excerpt, pencil in
             selectedQuote = "\(side) · \(excerpt)"
+            quoteByPencil = pencil
             circleFinger = false
             sheet = .editor
         }
@@ -69,14 +85,14 @@ struct Reader: View {
         GeometryReader { geo in
             let short = geo.size.height < 420
             VStack(spacing: 0) {
+                ZStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: short ? 12 : 24) {
-                        VStack(alignment: .leading, spacing: 6) {
+                        // The chapter title opens a chapter; later passages start straight with the text.
+                        if place.paragraph == 0 {
                             Text(chapter.title).font(.system(short ? .title3 : .largeTitle, design: .serif, weight: .semibold))
-                            Text("第 \(place.chapter + 1) 章 · 共 \(book.chapters.count) 章")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .foregroundStyle(Paper.ink).padding(.bottom, short ? 4 : 12)
                         }
-                        Divider()
                         if landscape {
                             HStack(alignment: .top, spacing: 0) {
                                 original.frame(maxWidth: .infinity, alignment: .leading)
@@ -91,16 +107,44 @@ struct Reader: View {
                     .frame(maxWidth: landscape ? 1220 : 640, alignment: .leading)
                     .padding(.horizontal, geo.size.width >= 750 ? 42 : 20)
                     .padding(.vertical, short ? 12 : 30)
+                    .padding(.top, Self.deviceTopInset ?? geo.safeAreaInsets.top)
                     .frame(maxWidth: .infinity)
-                }.id(place)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+                // Taps on the page outside the text (margins, blank space) turn pages by side.
+                .contentShape(Rectangle())
+                .onTapGesture(coordinateSpace: .global) { point in
+                    let frame = geo.frame(in: .global)
+                    let fraction = (point.x - frame.minX) / max(frame.width, 1)
+                    // A tap on the passage itself is handled by the passage (word lookup or page turn);
+                    // wait a turn of the run loop so it can claim the tap first.
+                    DispatchQueue.main.async {
+                        if CACurrentMediaTime() - PassageView.lastTap > 0.3 { pageTap(at: fraction) }
+                    }
+                }
+                .id(place)
+                .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                                        removal: .opacity))
+                }
+                .clipped()
+                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+                    let dx = drag.translation.width, dy = drag.translation.height
+                    // Swipe left for the next passage, right for the previous one; vertical drags scroll.
+                    guard !circleFinger, CACurrentMediaTime() - PassageView.lastHold > 0.5,
+                          abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+                    turn(dx < 0 ? 1 : -1)
+                })
                 .onScrollPhaseChange { _, phase in
                     if phase != .idle { lookup = nil }
+                    if phase == .interacting { setChrome(false) }
                 }
                 .overlay {
                     GeometryReader { viewport in
                         if let lookup {
                             let above = lookup.screenY > viewport.frame(in: .global).midY
                             WordCard(lookup: lookup, bookTitle: book.title, chapterTitle: chapter.title,
+                                     gloss: glosses[glossID(lookup)],
+                                     explain: { explain(lookup) },
                                      replay: { pronunciation.play(lookup.word) },
                                      close: { self.lookup = nil })
                                 .frame(maxWidth: 350)
@@ -109,32 +153,40 @@ struct Reader: View {
                         }
                     }
                 }
+                if chrome { translationStatus.transition(.opacity) }
                 if circleFinger {
                     HStack {
-                        Text("圈住要记的文字，抬手后开始写笔记。").font(.caption)
+                        Text(L("圈住要记的文字，抬手后开始写笔记。", "Circle the text to note, then lift to start writing.")).font(.caption)
                         Spacer()
-                        Button("取消圈选") { circleFinger = false }
+                        Button(L("取消圈选", "Stop Circling")) { circleFinger = false }
                     }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
                 }
+                if chrome {
                 Divider()
                 HStack(spacing: 12) {
-                    Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    Button { turn(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                         .disabled(book.moved(from: place, by: -1) == nil)
-                        .accessibilityLabel("上一段").keyboardShortcut(.leftArrow, modifiers: [])
-                    Text("\(place.paragraph + 1) / \(chapter.paragraphs.count) 段")
+                        .accessibilityLabel(L("上一段", "Previous Passage")).keyboardShortcut(.leftArrow, modifiers: [])
+                    Text(L("第 \(place.chapter + 1) 章 · \(place.paragraph + 1) / \(chapter.paragraphs.count) 段", "Ch. \(place.chapter + 1) · \(place.paragraph + 1) / \(chapter.paragraphs.count)"))
                         .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-                    Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    Button { turn(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                         .disabled(book.moved(from: place, by: 1) == nil)
-                        .accessibilityLabel("下一段").keyboardShortcut(.rightArrow, modifiers: [])
+                        .accessibilityLabel(L("下一段", "Next Passage")).keyboardShortcut(.rightArrow, modifiers: [])
                     Spacer()
                     Button { selectedQuote = nil; sheet = .editor } label: {
-                        Label("写笔记", systemImage: "square.and.pencil").font(.subheadline.weight(.medium))
+                        Label(L("写笔记", "Write Note"), systemImage: "square.and.pencil").font(.subheadline.weight(.medium))
                             .frame(minHeight: 44)
                     }.keyboardShortcut("n", modifiers: [.command])
                 }.padding(.horizontal, 16).frame(maxWidth: 1220)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
         }
-        .background(Paper.background).navigationTitle(book.title).navigationBarTitleDisplayMode(.inline)
+        .background(Paper.background).navigationTitle(BookSource.shownTitle(key: book.id, title: book.title)).navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(chrome ? .visible : .hidden, for: .navigationBar)
+        .toolbarBackground(Paper.background, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .statusBarHidden(!chrome)
         .onDisappear { pronunciation.stop() }
         .onChange(of: place) { _, _ in lookup = nil }
         .onChange(of: sheet) { _, _ in lookup = nil }
@@ -142,32 +194,36 @@ struct Reader: View {
         .onChange(of: landscape) { _, _ in lookup = nil }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { sheet = .contents } label: { Label("目录", systemImage: "list.bullet") }
-                Button { sheet = .exchange } label: { Label("章节文件", systemImage: "doc.on.doc") }
+                Button { sheet = .contents } label: { Label(L("目录", "Contents"), systemImage: "list.bullet") }
                 Menu {
-                    Button { sheet = .notebook } label: { Label("本书笔记", systemImage: "note.text") }
-                    Picker("字号", selection: $typeSize) {
-                        ForEach(Array(["小", "标准", "大", "特大"].enumerated()), id: \.offset) { index, name in
+                    Button { sheet = .notebook } label: { Label(L("本书笔记", "Notes in This Book"), systemImage: "note.text") }
+                    Button { sheet = .cloud } label: { Label(L("整本翻译", "Translate Whole Book"), systemImage: "character.book.closed.zh") }
+                    Button { sheet = .exchange } label: { Label(L("译文导入导出", "Translation Files"), systemImage: "doc.on.doc") }
+                    Picker(L("字号", "Text Size"), selection: $typeSize) {
+                        ForEach(Array(ReadingOptions.sizes.enumerated()), id: \.offset) { index, name in
                             Text(name).tag(index)
                         }
                     }
-                    Picker("纸色", selection: $theme) {
-                        ForEach(["暖纸", "灰绿", "夜读"], id: \.self) { Text($0) }
+                    Picker(L("纸色", "Paper"), selection: $theme) {
+                        ForEach(ReadingOptions.papers, id: \.self) { Text(ReadingOptions.paperName($0)).tag($0) }
                     }
-                    Toggle("手指圈选", isOn: $circleFinger)
+                    Picker(L("外观", "Appearance"), selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
+                    }
+                    Toggle(L("手指圈选（不按住也能圈）", "Circle with Finger"), isOn: $circleFinger)
                     if !editions.isEmpty {
-                        Picker("当前译本", selection: Binding(get: { edition?.name ?? "" }, set: { volume.preferredVersion = $0 })) {
+                        Picker(L("当前译本", "Translation"), selection: Binding(get: { edition?.name ?? "" }, set: { volume.preferredVersion = $0 })) {
                             ForEach(editions) { Text($0.name).tag($0.name) }
                         }
                     }
-                } label: { Label("阅读设置与笔记", systemImage: "ellipsis.circle") }
+                } label: { Label(L("阅读设置与笔记", "Reading Options and Notes"), systemImage: "ellipsis.circle") }
             }
         }
         .sheet(item: $sheet) { panel in
             switch panel {
             case .contents:
                 NavigationStack {
-                    List(book.chapters.indices, id: \.self) { index in
+                    List(book.chapters.indices, id: \.self) { index in Group {
                         Button {
                             jump(Place(index, 0))
                             sheet = nil
@@ -176,35 +232,157 @@ struct Reader: View {
                                 Text("\(index + 1)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                                 Text(book.chapters[index].title).foregroundStyle(.primary)
                                 Spacer()
-                                if place.chapter == index { Image(systemName: "book.fill").accessibilityLabel("当前章节") }
+                                if place.chapter == index { Image(systemName: "book.fill").accessibilityLabel(L("当前章节", "Current chapter")) }
                             }
                         }
-                    }.navigationTitle("目录")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { sheet = nil } } }
+                    }.paperRows() }.paperList().navigationTitle(L("目录", "Contents"))
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { sheet = nil } } }
                 }
             case .notebook:
                 Notebook(book: book) { location in jump(location); sheet = nil }
             case .editor:
-                NoteEditor(book: book, place: place, selection: selectedQuote)
+                NoteEditor(book: book, place: place, selection: selectedQuote, startWithInk: quoteByPencil)
             case .exchange:
                 ChapterFiles(book: book, index: place.chapter, volume: volume, versions: editions)
+            case .gloss:
+                NavigationStack {
+                    CloudSettings()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { sheet = nil } } }
+                }
+            case .cloud:
+                if let custom = CustomModel.active {
+                    LocalTranslation(volume: volume, book: book, config: custom)
+                } else {
+                    CloudTranslation(volume: volume, book: book)
+                }
             }
         }
         .onAppear { volume.lastOpened = .now }
-        .alert("进度保存失败", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("好") {}
+        .task(id: [place.chapter, autoTranslate ? 1 : 0, account.signedIn ? 1 : 0, sheet == nil ? 1 : 0]) {
+            translateAhead()
+        }
+        .onDisappear { translator.stop() }
+        .alert(L("进度保存失败", "Couldn’t Save Progress"), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button(L("好", "OK")) {}
         } message: { Text(message ?? "") }
+    }
+
+    private func translateAhead(confirmFree: Bool = false, retry: Bool = false) {
+        guard autoTranslate || confirmFree || retry, sheet == nil else { return }
+        translator.follow(place.chapter, book: book, volume: volume, context: context, confirmFree: confirmFree, retry: retry)
+    }
+
+    /// A slim line above the toolbar while the page on screen is being translated, or when translating needs a decision.
+    @ViewBuilder private var translationStatus: some View {
+        switch translator.state {
+        case .idle:
+            EmptyView()
+        case .working(let done, let total):
+            if translation == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(total > 0 ? L("正在翻译本章… \(done) / \(total) 段", "Translating this chapter… \(done) of \(total)")
+                                   : L("正在准备译文…", "Preparing the translation…"))
+                        .font(.caption).monospacedDigit()
+                    Spacer()
+                    if !landscape { Text(L("横屏查看对照", "Rotate to compare")).font(.caption).foregroundStyle(.secondary) }
+                }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
+            }
+        case .waiting(let message, let canStart):
+            HStack(spacing: 8) {
+                Text(verbatim: message).font(.caption)
+                Spacer()
+                if canStart {
+                    Button(L("开始翻译", "Translate")) { translateAhead(confirmFree: true) }.font(.caption.weight(.medium))
+                } else {
+                    Button(L("订阅", "Subscribe")) { sheet = .gloss }.font(.caption.weight(.medium))
+                }
+            }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
+        case .failed(let message):
+            HStack(spacing: 8) {
+                Text(verbatim: message).font(.caption).lineLimit(2)
+                Spacer()
+                Button(L("重试", "Retry")) { translateAhead(retry: true) }.font(.caption.weight(.medium))
+            }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
+        }
     }
 
     private var original: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ColumnLabel(title: "原文", language: book.language)
-            passage(text, side: "原文")
+            // One column needs no label; side by side, the labels tell the columns apart.
+            if landscape { ColumnLabel(title: L("原文", "Original"), language: book.language) }
+            passage(text, side: L("原文", "Original"))
         }
     }
 
-    private func move(_ offset: Int) {
-        if let next = book.moved(from: place, by: offset) { jump(next) }
+    // The same word in the same sentence gets one request; the answer is reused on later taps
+    // (and the server reuses it for every reader).
+    private func glossID(_ lookup: WordLookup) -> String {
+        [lookup.word.lowercased(), lookup.sentence].joined(separator: "\u{1f}")
+    }
+
+    private func explain(_ lookup: WordLookup) {
+        let id = glossID(lookup)
+        switch glosses[id] {
+        case .loading, .text: return
+        case .failed, nil: break
+        }
+        let custom = CustomModel.active
+        guard custom != nil || CloudToken.load() != nil else { sheet = .gloss; return }
+        glosses[id] = .loading
+        let entryKey = lookup.key
+        Task {
+            do {
+                let text = if let custom {
+                    try await ModelClient(config: custom).explain(word: lookup.word, sentence: lookup.sentence)
+                } else {
+                    try await CloudAPI().explain(word: lookup.word, sentence: lookup.sentence)
+                }
+                glosses[id] = .text(text)
+                attach(text, toVocabulary: entryKey)
+            } catch CloudError.signedOut {
+                CloudToken.delete()
+                glosses[id] = nil
+                sheet = .gloss
+            } catch {
+                glosses[id] = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    // A word saved before its explanation arrived picks the explanation up afterwards.
+    private func attach(_ text: String, toVocabulary key: String) {
+        var query = FetchDescriptor<VocabularyEntry>(predicate: #Predicate { $0.key == key })
+        query.fetchLimit = 1
+        guard let entry = try? context.fetch(query).first, entry.contextMeaning == nil else { return }
+        entry.contextMeaning = text
+        try? context.save()
+    }
+
+    private func turn(_ offset: Int) {
+        guard let next = book.moved(from: place, by: offset) else { return }
+        forward = offset > 0
+        setChrome(false)
+        withAnimation(.easeOut(duration: 0.25)) { jump(next) }
+    }
+
+    /// The window's own top inset (camera housing and status bar), without the navigation bar,
+    /// so the text sits at the same height whether or not the bar is showing.
+    private static var deviceTopInset: CGFloat? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top
+    }
+
+    private func setChrome(_ shown: Bool) {
+        guard chrome != shown else { return }
+        withAnimation(.easeOut(duration: 0.2)) { chrome = shown }
+    }
+
+    /// A tap that hits no word: the left third of the screen goes back, the right third goes forward,
+    /// and the middle shows or hides the navigation and bottom bar. An open word card is closed first instead.
+    private func pageTap(at fraction: CGFloat) {
+        if lookup != nil { lookup = nil; return }
+        guard !circleFinger else { return }
+        if fraction < 1.0 / 3 { turn(-1) } else if fraction > 2.0 / 3 { turn(1) } else { setChrome(!chrome) }
     }
 
     private func jump(_ location: Place) {
@@ -224,7 +402,7 @@ private struct ColumnLabel: View {
         HStack(spacing: 8) {
             Text(title).fontWeight(.semibold).foregroundStyle(Paper.tint)
             if let language {
-                Text(Locale(identifier: "zh-Hans").localizedString(forIdentifier: language) ?? language)
+                Text(Locale(identifier: UILanguage.isEnglish ? "en" : "zh-Hans").localizedString(forIdentifier: language) ?? language)
                     .foregroundStyle(.secondary)
             }
         }.font(.caption)
@@ -257,49 +435,71 @@ private struct ChapterFiles: View {
     @State private var pasted = ""
     @State private var document: ExchangeDocument?
     @State private var pending: [Int: String] = [:]
+    /// A whole-book import: chapter index -> passage index -> translation.
+    @State private var pendingBook: [Int: [Int: String]] = [:]
+    @State private var exportName = ""
     @State private var name = ""
     @State private var message: String?
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section(book.chapters[index].title) {
-                    Button("导出本章原文…") {
+            Form { Group {
+                Section {
+                    Button(L("导出本章原文…", "Export Chapter Text…")) {
                         document = ExchangeDocument(Data(ChapterExchange(book: book, index: index).text.utf8))
+                        exportName = L("\(book.title)-第\(index + 1)章", "\(book.title)-Chapter \(index + 1)")
                         exporting = true
                     }
+                    Button(L("导出整本原文…", "Export Whole Book Text…")) {
+                        document = ExchangeDocument(Data(BookExchange(book: book).text.utf8))
+                        exportName = L("\(book.title)-整本", "\(book.title)-Whole Book")
+                        exporting = true
+                    }
+                } header: { Text(book.chapters[index].title) } footer: {
+                    Text(L("不登录、不用大模型也能有译文：导出整本原文，交给 DeepL、谷歌翻译的文档翻译或任意工具，再把译好的 TXT 导回来，一次填满所有章节。",
+                           "No account or model needed: export the whole book, translate the file with DeepL, Google Translate or any tool, then import the TXT back to fill every chapter at once."))
                 }
                 Section {
-                    Text("请翻译工具保留开头两行及每段的 [p001] 等编号，将原文替换为译文。可导回 TXT，或直接粘贴结果。")
+                    Text(L("请翻译工具保留开头两行及每段的 [p001]、[p1-001] 等编号，将原文替换为译文。可导回 TXT，或直接粘贴结果。", "Ask your translation tool to keep the first two lines and each [p001]-style number, replacing the original text with the translation. Import the TXT back or paste the result."))
                         .font(.callout)
-                    Button("选择译文文件…") { importing = true }
-                    DisclosureGroup("粘贴带编号的译文") {
-                        TextEditor(text: $pasted).frame(minHeight: 120).accessibilityLabel("译文全文")
-                            .onChange(of: pasted) { _, _ in pending = [:] }
-                        Button("核对段落") { preview(pasted) }
+                    Button(L("选择译文文件…", "Choose Translation File…")) { importing = true }
+                    DisclosureGroup(L("粘贴带编号的译文", "Paste Numbered Translation")) {
+                        TextEditor(text: $pasted).frame(minHeight: 120).accessibilityLabel(L("译文全文", "Full translation"))
+                            .onChange(of: pasted) { _, _ in pending = [:]; pendingBook = [:] }
+                        Button(L("核对段落", "Check Passages")) { preview(pasted) }
                     }
-                } header: { Text("导回译文") }
+                } header: { Text(L("导回译文", "Import Translation")) }
+                if !pendingBook.isEmpty {
+                    Section {
+                        TextField(L("译本名称，例如 DeepL", "Translation name, e.g. DeepL"), text: $name)
+                        Button(L("保存整本译文", "Save Whole-Book Translation")) { saveBook() }.disabled(label.isEmpty)
+                    } header: {
+                        Text(L("已匹配 \(pendingBook.count) 章、\(pendingBook.values.map(\.count).reduce(0, +)) 段",
+                               "Matched \(pendingBook.values.map(\.count).reduce(0, +)) passages in \(pendingBook.count) chapters"))
+                    } footer: { Text(L("相同名称只更新本次匹配的段落。", "Using the same name updates only the matched passages.")) }
+                }
                 if !pending.isEmpty {
                     Section {
-                        TextField("译本名称，例如 DeepL", text: $name)
+                        TextField(L("译本名称，例如 DeepL", "Translation name, e.g. DeepL"), text: $name)
                         if let first = pending.keys.min(), let value = pending[first] {
-                            Text("第 \(first + 1) 段 · \(value)").lineLimit(4)
+                            Text(L("第 \(first + 1) 段 · \(value)", "Passage \(first + 1) · \(value)")).lineLimit(4)
                         }
-                        Button("保存译文") { save() }.disabled(label.isEmpty)
-                    } header: { Text("已匹配 \(pending.count) / \(book.chapters[index].paragraphs.count) 段") } footer: { Text("相同名称只更新本次匹配的段落。使用新的名称可保留两个译本。") }
+                        Button(L("保存译文", "Save Translation")) { save() }.disabled(label.isEmpty)
+                    } header: { Text(L("已匹配 \(pending.count) / \(book.chapters[index].paragraphs.count) 段", "Matched \(pending.count) of \(book.chapters[index].paragraphs.count) passages")) } footer: { Text(L("相同名称只更新本次匹配的段落。使用新的名称可保留两个译本。", "Using the same name updates only the matched passages. Use a new name to keep both translations.")) }
                 }
                 if let message { Text(message).foregroundStyle(.secondary) }
-            }
-            .navigationTitle("章节翻译").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+            }.paperRows() }.paperList()
+            .navigationTitle(L("译文导入导出", "Translation Files")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("关闭", "Close")) { dismiss() } } }
             .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
-                          defaultFilename: "\(book.title)-第\(index + 1)章") { result in
+                          defaultFilename: exportName) { result in
                 if case .failure(let error) = result { report(error) }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText]) { result in
                 do {
                     let url = try result.get()
                     pending = [:]
+                    pendingBook = [:]
                     let access = url.startAccessingSecurityScopedResource()
                     defer { if access { url.stopAccessingSecurityScopedResource() } }
                     preview(try TextImport.decode(Data(contentsOf: url)))
@@ -309,9 +509,20 @@ private struct ChapterFiles: View {
     }
 
     private func preview(_ input: String) {
+        let head = input.prefix(400)
+        if head.contains("[whole book]") {
+            do {
+                pendingBook = try BookExchange(book: book).translations(from: input)
+                pending = [:]
+                name = volume.preferredVersion ?? L("我的译文", "My Translation")
+                message = nil
+            } catch { pendingBook = [:]; report(error) }
+            return
+        }
         do {
+            pendingBook = [:]
             pending = try ChapterExchange(book: book, index: index).translations(from: input)
-            name = volume.preferredVersion ?? "我的译文"
+            name = volume.preferredVersion ?? L("我的译文", "My Translation")
             message = nil
         } catch { pending = [:]; report(error) }
     }
@@ -320,6 +531,27 @@ private struct ChapterFiles: View {
     private func report(_ error: Error) {
         if (error as NSError).code != NSUserCancelledError { message = error.localizedDescription }
     }
+    private func saveBook() {
+        do {
+            let key = book.id, name = label
+            let existing = try context.fetch(FetchDescriptor<ChapterVersion>(
+                predicate: #Predicate { $0.bookKey == key && $0.name == name }))
+            for (chapter, values) in pendingBook {
+                let version = existing.first { $0.chapter == chapter } ?? {
+                    let created = ChapterVersion(book: key, chapter: chapter, name: name)
+                    context.insert(created)
+                    return created
+                }()
+                var combined = version.values
+                combined.merge(values) { _, new in new }
+                version.payload = try JSONEncoder().encode(combined)
+            }
+            volume.preferredVersion = name
+            try context.save()
+            dismiss()
+        } catch { context.rollback(); report(error) }
+    }
+
     private func save() {
         do {
             let existing = versions.first { $0.name == label }
@@ -336,6 +568,12 @@ private struct ChapterFiles: View {
     }
 }
 
+private enum Gloss: Equatable {
+    case loading
+    case text(String)
+    case failed(String)
+}
+
 private struct WordLookup {
     let key: String
     let word: String
@@ -346,9 +584,13 @@ private struct WordLookup {
 }
 
 private struct WordCard: View {
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     let lookup: WordLookup
     let bookTitle: String
     let chapterTitle: String
+    let gloss: Gloss?
+    let explain: () -> Void
     let replay: () -> Void
     let close: () -> Void
 
@@ -358,16 +600,29 @@ private struct WordCard: View {
                 Text(verbatim: lookup.word).font(.headline).lineLimit(1)
                 Spacer()
                 Button(action: replay) { Image(systemName: "speaker.wave.2").frame(width: 44, height: 44) }
-                    .accessibilityLabel("再听一次")
+                    .accessibilityLabel(L("再听一次", "Play Again"))
                 Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("关闭释义")
+                    .accessibilityLabel(L("关闭释义", "Close"))
             }
             ViewThatFits(in: .vertical) {
                 meaning.fixedSize(horizontal: false, vertical: true)
                 ScrollView { meaning }.frame(height: 94)
             }.frame(maxHeight: 94, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
-            SaveVocabularyButton(lookup: lookup, bookTitle: bookTitle, chapterTitle: chapterTitle)
-                .id(lookup.key)
+            if case .text(let value) = gloss {
+                ViewThatFits(in: .vertical) {
+                    explanation(value).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { explanation(value) }.frame(height: 110)
+                }.frame(maxHeight: 110, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            } else if case .failed(let message) = gloss {
+                Text(verbatim: message).font(.footnote).foregroundStyle(.secondary).padding(.top, 6)
+            }
+            HStack(spacing: 16) {
+                glossControl
+                Spacer(minLength: 0)
+                SaveVocabularyButton(lookup: lookup, bookTitle: bookTitle, chapterTitle: chapterTitle, contextMeaning: explained)
+                    .id(lookup.key)
+            }
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
         .background(Paper.background, in: RoundedRectangle(cornerRadius: 14))
@@ -376,8 +631,39 @@ private struct WordCard: View {
     }
 
     private var meaning: some View {
-        Text(verbatim: lookup.meaning ?? "离线词库未收录这个词。").font(.callout)
+        Text(verbatim: lookup.meaning ?? L("离线词库未收录这个词。", "This word isn’t in the offline dictionary.")).font(.callout)
             .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(Paper.ink)
+    }
+
+    private var explained: String? {
+        if case .text(let value) = gloss { value } else { nil }
+    }
+
+    private func explanation(_ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(L("本句释义", "In This Sentence")).font(.caption.weight(.semibold)).foregroundStyle(Paper.tint)
+            Text(verbatim: value).font(.callout).foregroundStyle(Paper.ink)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var glossControl: some View {
+        switch gloss {
+        case nil:
+            Button(action: explain) {
+                Label(L("本句释义", "Explain in Sentence"), systemImage: "text.magnifyingglass").font(.subheadline).frame(minHeight: 44)
+            }
+        case .loading:
+            HStack(spacing: 6) {
+                ProgressView()
+                Text(L("正在解释…", "Explaining…")).font(.subheadline).foregroundStyle(.secondary)
+            }.frame(minHeight: 44)
+        case .failed:
+            Button(action: explain) {
+                Label(L("重试", "Retry"), systemImage: "arrow.clockwise").font(.subheadline).frame(minHeight: 44)
+            }
+        case .text:
+            EmptyView()
+        }
     }
 }
 
@@ -385,15 +671,17 @@ private struct SaveVocabularyButton: View {
     let lookup: WordLookup
     let bookTitle: String
     let chapterTitle: String
+    let contextMeaning: String?
     @Environment(\.modelContext) private var context
     @Query private var matches: [VocabularyEntry]
     @State private var justSaved = false
     @State private var failure: String?
 
-    init(lookup: WordLookup, bookTitle: String, chapterTitle: String) {
+    init(lookup: WordLookup, bookTitle: String, chapterTitle: String, contextMeaning: String?) {
         self.lookup = lookup
         self.bookTitle = bookTitle
         self.chapterTitle = chapterTitle
+        self.contextMeaning = contextMeaning
         let key = lookup.key
         _matches = Query(filter: #Predicate<VocabularyEntry> { $0.key == key })
     }
@@ -403,7 +691,8 @@ private struct SaveVocabularyButton: View {
         Button {
             let entry = VocabularyEntry(key: lookup.key, word: lookup.word, meaning: lookup.meaning,
                                         sentence: lookup.sentence, bookTitle: bookTitle,
-                                        chapterTitle: chapterTitle, source: lookup.source)
+                                        chapterTitle: chapterTitle, source: lookup.source,
+                                        contextMeaning: contextMeaning)
             context.insert(entry)
             do {
                 try context.save()
@@ -413,27 +702,30 @@ private struct SaveVocabularyButton: View {
                 failure = error.localizedDescription
             }
         } label: {
-            Label(saved ? "已加入生词本" : "加入生词本", systemImage: saved ? "checkmark" : "bookmark")
+            Label(saved ? L("已加入生词本", "Saved") : L("加入生词本", "Save Word"), systemImage: saved ? "checkmark" : "bookmark")
                 .font(.subheadline).frame(minHeight: 44)
         }
         .disabled(saved)
-        .alert("生词未保存", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("好") {}
+        .alert(L("生词未保存", "Word Not Saved"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button(L("好", "OK")) {}
         } message: { Text(failure ?? "") }
     }
 }
 
 struct VocabularyBook: View {
+    @Environment(\.modelContext) private var context
+    // Paper colors are read from UserDefaults; observing the setting redraws this view when it changes.
+    @AppStorage("reader.paper") private var paper = "暖纸"
     @Query(sort: \VocabularyEntry.added, order: .reverse) private var entries: [VocabularyEntry]
     @StateObject private var pronunciation = WordPronunciation()
 
     var body: some View {
         Group {
             if entries.isEmpty {
-                ContentUnavailableView("还没有生词", systemImage: "bookmark",
-                                       description: Text("阅读时轻点英文单词，再点「加入生词本」。"))
+                ContentUnavailableView(L("还没有生词", "No Words Yet"), systemImage: "bookmark",
+                                       description: Text(L("阅读时轻点英文单词，再点「加入生词本」。", "While reading, tap an English word, then tap “Save Word”.")))
             } else {
-                List(entries) { entry in
+                List(entries) { entry in Group {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(verbatim: entry.word).font(.title3.weight(.semibold))
@@ -441,19 +733,48 @@ struct VocabularyBook: View {
                             Button { pronunciation.play(entry.word) } label: {
                                 Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
                             }
-                            .buttonStyle(.borderless).accessibilityLabel("听 \(entry.word) 的发音")
+                            .buttonStyle(.borderless).accessibilityLabel(L("听 \(entry.word) 的发音", "Hear \(entry.word)"))
                         }
-                        Text(verbatim: entry.meaning ?? "离线词库未收录这个词。")
+                        Text(verbatim: entry.meaning ?? L("离线词库未收录这个词。", "This word isn’t in the offline dictionary."))
+                        if let context = entry.contextMeaning {
+                            Text(verbatim: L("本句：", "In context: ") + context).foregroundStyle(Paper.tint)
+                        }
                         Text(verbatim: entry.sentence).font(.system(.body, design: .serif))
                         Text("\(entry.bookTitle) · \(entry.chapterTitle) · \(entry.source)")
                             .font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical, 6).listRowBackground(Paper.background)
-                }.scrollContentBackground(.hidden)
+                    }.padding(.vertical, 6)
+                    .swipeActions {
+                        Button(L("删除", "Delete"), systemImage: "trash", role: .destructive) {
+                            context.delete(entry)
+                            do { try context.save() } catch { context.rollback() }
+                        }
+                    }
+                }.paperRows() }.scrollContentBackground(.hidden)
             }
         }
         .background(Paper.background)
-        .navigationTitle("生词本")
+        .navigationTitle(L("生词本", "Vocabulary"))
+        .toolbar {
+            if !entries.isEmpty, let file = try? csv() {
+                ShareLink(item: file) { Label(L("导出 CSV", "Export CSV"), systemImage: "square.and.arrow.up") }
+            }
+        }
         .onDisappear { pronunciation.stop() }
+    }
+
+    /// Every word as a spreadsheet row, for Anki, Excel or Numbers.
+    private func csv() throws -> URL {
+        func field(_ value: String?) -> String { "\"" + (value ?? "").replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        let header = [L("单词", "Word"), L("释义", "Meaning"), L("本句释义", "In Context"), L("原句", "Sentence"),
+                      L("书名", "Book"), L("章节", "Chapter"), L("加入时间", "Added")]
+        let rows = entries.map { e in
+            [e.word, e.meaning, e.contextMeaning, e.sentence, e.bookTitle, e.chapterTitle,
+             e.added.formatted(.iso8601)].map(field).joined(separator: ",")
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(L("生词本.csv", "Vocabulary.csv"))
+        // The byte-order mark makes Excel read the Chinese text as UTF-8.
+        try Data(("\u{FEFF}" + ([header.map(field).joined(separator: ",")] + rows).joined(separator: "\r\n")).utf8).write(to: url, options: .atomic)
+        return url
     }
 }
 
@@ -464,13 +785,15 @@ private struct CirclePassage: UIViewRepresentable {
     let color: UIColor
     let tint: UIColor
     let pronounce: (String, String, CGFloat) -> Void
-    let selected: (String) -> Void
+    let missed: (CGFloat) -> Void
+    let selected: (String, Bool) -> Void
 
     func makeUIView(context: Context) -> PassageView { PassageView(usingTextLayoutManager: false) }
     func updateUIView(_ view: PassageView, context: Context) {
         view.configure(text, size: size, color: color, tint: tint, finger: finger)
         view.selected = selected
         view.pronounce = pronounce
+        view.missed = missed
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PassageView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
@@ -480,9 +803,21 @@ private struct CirclePassage: UIViewRepresentable {
 }
 
 private final class PassageView: UITextView {
-    var selected: ((String) -> Void)?
+    /// The noted text, and whether it was marked with Pencil (the note then opens for handwriting).
+    var selected: ((String, Bool) -> Void)?
     var pronounce: ((String, String, CGFloat) -> Void)?
+    /// Called with the tap's horizontal position as a fraction of the window width when no word was hit.
+    var missed: ((CGFloat) -> Void)?
+    /// When a passage last handled a tap, so the page-level tap handler can stand aside.
+    static var lastTap: CFTimeInterval = 0
+    /// When a finger last marked text by holding, so the page-level swipe doesn't also turn the page.
+    static var lastHold: CFTimeInterval = 0
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(readWord(_:)))
+    /// Hold a finger on the text to note it: lift in place for the sentence, drag across to mark a span,
+    /// or draw a loop around it, the same as circling with Pencil.
+    private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(mark(_:)))
+    private var holdPath = UIBezierPath()
+    private var holdStart = CGPoint.zero
     private let trace = CAShapeLayer()
     private lazy var circle = LoopGesture(target: self, action: #selector(track(_:)))
     private var installed = false
@@ -502,6 +837,9 @@ private final class PassageView: UITextView {
             addGestureRecognizer(circle)
             tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             addGestureRecognizer(tap)
+            hold.minimumPressDuration = 0.4
+            hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            addGestureRecognizer(hold)
             circle.delegate = circle
             isAccessibilityElement = true
             accessibilityTraits = .staticText
@@ -509,6 +847,7 @@ private final class PassageView: UITextView {
         }
         circle.allowedTouchTypes = (finger ? [UITouch.TouchType.pencil, .direct] : [.pencil]).map { NSNumber(value: $0.rawValue) }
         tap.isEnabled = !finger
+        hold.isEnabled = !finger
         trace.strokeColor = tint.resolvedColor(with: traitCollection).cgColor
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 8
@@ -520,15 +859,18 @@ private final class PassageView: UITextView {
 
 
     @objc private func readWord(_ gesture: UITapGestureRecognizer) {
+        PassageView.lastTap = CACurrentMediaTime()
         let point = gesture.location(in: self)
         let layout = layoutManager
         layout.ensureLayout(for: textContainer)
+        let width = window?.bounds.width ?? bounds.width
+        let miss: () -> Void = { self.missed?(self.convert(point, to: nil).x / max(width, 1)) }
         let glyph = layout.glyphIndex(for: point, in: textContainer)
-        guard glyph < layout.numberOfGlyphs else { return }
+        guard glyph < layout.numberOfGlyphs else { return miss() }
         let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-        guard box.contains(point) else { return }
+        guard box.contains(point) else { return miss() }
         let index = layout.characterIndexForGlyph(at: glyph)
-        guard let word = EnglishWord.at(index, in: text) else { return }
+        guard let word = EnglishWord.at(index, in: text) else { return miss() }
         let sentence = EnglishWord.sentence(at: index, in: text) ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
         pronounce?(word, sentence, convert(point, to: window).y)
     }
@@ -539,6 +881,64 @@ private final class PassageView: UITextView {
         guard gesture.state == .ended || gesture.state == .cancelled else { return }
         trace.path = nil
         guard gesture.state == .ended, gesture.closed else { return }
+        if let excerpt = enclosed(by: path) { selected?(excerpt, gesture.pencil) }
+    }
+
+    @objc private func mark(_ gesture: UILongPressGestureRecognizer) {
+        let point = gesture.location(in: self)
+        PassageView.lastHold = CACurrentMediaTime()
+        switch gesture.state {
+        case .began:
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            holdStart = point
+            holdPath = UIBezierPath()
+            holdPath.move(to: point)
+        case .changed:
+            holdPath.addLine(to: point)
+            trace.path = holdPath.cgPath
+        case .ended:
+            trace.path = nil
+            holdPath.addLine(to: point)
+            let box = holdPath.bounds
+            let loop = box.width > 8 && box.height > 8 &&
+                hypot(point.x - holdStart.x, point.y - holdStart.y) <= min(32, max(10, min(box.width, box.height) * 0.65))
+            let excerpt: String?
+            if loop {
+                excerpt = enclosed(by: holdPath)
+            } else if box.width < 12 && box.height < 12 {
+                excerpt = characterIndex(at: holdStart).flatMap { EnglishWord.sentence(at: $0, in: text) }
+            } else {
+                excerpt = swept(from: holdStart, to: point)
+            }
+            if let excerpt, !excerpt.isEmpty { selected?(excerpt, false) }
+        default:
+            trace.path = nil
+        }
+    }
+
+    private func characterIndex(at point: CGPoint) -> Int? {
+        let layout = layoutManager
+        layout.ensureLayout(for: textContainer)
+        guard layout.numberOfGlyphs > 0 else { return nil }
+        let glyph = layout.glyphIndex(for: point, in: textContainer)
+        guard glyph < layout.numberOfGlyphs else { return nil }
+        return layout.characterIndexForGlyph(at: glyph)
+    }
+
+    /// The text from the word under one point to the word under the other, as a highlighter would mark it.
+    private func swept(from start: CGPoint, to end: CGPoint) -> String? {
+        guard let a = characterIndex(at: start), let b = characterIndex(at: end) else { return nil }
+        let string = text as NSString
+        var lower = min(a, b), upper = max(a, b) + 1
+        let word = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'’-"))
+        func isWord(_ i: Int) -> Bool { UnicodeScalar(string.character(at: i)).map(word.contains) ?? false }
+        while lower > 0, isWord(lower - 1) { lower -= 1 }
+        while upper < string.length, isWord(upper) { upper += 1 }
+        return string.substring(with: NSRange(location: lower, length: upper - lower)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func enclosed(by original: UIBezierPath) -> String? {
+        let path = original.copy() as! UIBezierPath
         path.close()
         let layout = layoutManager
         layout.ensureLayout(for: textContainer)
@@ -552,9 +952,9 @@ private final class PassageView: UITextView {
                 last = glyph
             }
         }
-        guard let first else { return }
+        guard let first else { return nil }
         let range = layout.characterRange(forGlyphRange: NSRange(location: first, length: last-first+1), actualGlyphRange: nil)
-        selected?((text as NSString).substring(with: range))
+        return (text as NSString).substring(with: range)
     }
 }
 
@@ -581,6 +981,7 @@ private final class LoopGesture: UIGestureRecognizer, UIGestureRecognizerDelegat
     private(set) var path = UIBezierPath()
     private var start = CGPoint.zero
     private var count = 0
+    private(set) var pencil = false
     var closed: Bool {
         let box = path.bounds
         let end = path.currentPoint
@@ -590,6 +991,7 @@ private final class LoopGesture: UIGestureRecognizer, UIGestureRecognizerDelegat
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard touches.count == 1, state == .possible, let touch = touches.first else { state = state == .possible ? .failed : .cancelled; return }
         start = touch.location(in: view)
+        pencil = touch.type == .pencil
         path.move(to: start)
         state = .began
     }

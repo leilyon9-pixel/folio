@@ -12,6 +12,8 @@ let package = Package(
         .target(name: "ReaderKit", dependencies: [
             .product(name: "ZIPFoundation", package: "ZIPFoundation")
         ], resources: [.copy("Dictionary")], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .testTarget(name: "ReaderKitTests", dependencies: ["ReaderKit"], resources: [.copy("Fixtures")])
+        .testTarget(name: "ReaderKitTests", dependencies: [
+            "ReaderKit", .product(name: "ZIPFoundation", package: "ZIPFoundation")
+        ], resources: [.copy("Fixtures")])
     ]
 )
