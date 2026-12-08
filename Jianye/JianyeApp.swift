@@ -146,8 +146,7 @@ struct Bookshelf: View {
                                     if !current.author.isEmpty {
                                         Text(current.author).font(.subheadline).foregroundStyle(.secondary)
                                     }
-                                    Text(L("第 \(current.chapterIndex + 1) 章 · 第 \(current.passageIndex + 1) 段",
-                                           "Chapter \(current.chapterIndex + 1) · Passage \(current.passageIndex + 1)"))
+                                    Text(shelfPlace(current))
                                         .font(.subheadline.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Label(L("继续阅读", "Resume"), systemImage: "book.pages").font(.subheadline.weight(.medium))
@@ -308,6 +307,15 @@ struct Profile: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
+}
+
+/// Where a book was left, by page once the reader has measured it.
+private func shelfPlace(_ volume: Volume) -> String {
+    let chapter = volume.chapterIndex + 1
+    if let left = PageMemory.load(key: volume.key) {
+        return L("第 \(chapter) 章 · 第 \(left.page) / \(left.count) 页", "Chapter \(chapter) · Page \(left.page) of \(left.count)")
+    }
+    return L("第 \(chapter) 章 · 第 \(volume.passageIndex + 1) 段", "Chapter \(chapter) · Passage \(volume.passageIndex + 1)")
 }
 
 struct AppSettings: View {

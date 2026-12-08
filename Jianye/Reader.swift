@@ -369,7 +369,8 @@ struct Reader: View {
                 }
             }
         }
-        .onAppear { volume.lastOpened = .now }
+        .onAppear { volume.lastOpened = .now; rememberPage() }
+        .onChange(of: typeSize) { _, _ in rememberPage() }
         .task(id: [place.chapter, autoTranslate ? 1 : 0, account.signedIn ? 1 : 0, sheet == nil ? 1 : 0]) {
             translateAhead()
         }
@@ -495,6 +496,25 @@ struct Reader: View {
         volume.passageIndex = location.paragraph
         volume.lastOpened = .now
         do { try context.save() } catch { message = error.localizedDescription }
+        rememberPage()
+    }
+
+    /// Leaves the page number for the shelf, which has no book open to measure.
+    private func rememberPage() {
+        let starts = pageStarts(place.chapter)
+        PageMemory.save(key: volume.key, page: pageIndex(starts, place.paragraph) + 1, of: starts.count)
+    }
+}
+
+/// The page a book was left on, kept beside the passage so the shelf can show it.
+enum PageMemory {
+    private static func storageKey(_ key: String) -> String { "reader.page.\(key)" }
+    static func save(key: String, page: Int, of count: Int) {
+        UserDefaults.standard.set([page, count], forKey: storageKey(key))
+    }
+    static func load(key: String) -> (page: Int, count: Int)? {
+        guard let pair = UserDefaults.standard.array(forKey: storageKey(key)) as? [Int], pair.count == 2 else { return nil }
+        return (pair[0], pair[1])
     }
 }
 
