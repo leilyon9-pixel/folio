@@ -279,8 +279,8 @@ struct AppSettings: View {
             Section {
                 NavigationLink(L("账户与云端", "Account & Cloud")) { CloudSettings() }
             } footer: {
-                Text(L("用 Apple 登录后，可使用本句释义、整本翻译和公版书库。",
-                       "Sign in with Apple to explain words in context, translate whole books and use the public-domain library."))
+                Text(L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
+                       "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books."))
             }
         }
         .scrollContentBackground(.hidden).background(Paper.background)

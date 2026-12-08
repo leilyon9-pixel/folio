@@ -50,6 +50,19 @@ final class CloudAccount: ObservableObject {
         } catch { message = error.localizedDescription }
     }
 
+    #if DEBUG
+    /// Debug builds signed by a free developer team can't use Sign in with Apple.
+    func signIn(password: String) async {
+        busy = true
+        defer { busy = false }
+        do {
+            profile = try await CloudAPI().signIn(password: password)
+            message = nil
+            await refresh()
+        } catch { message = error.localizedDescription }
+    }
+    #endif
+
     func signOut() async {
         await CloudAPI().signOut()
         profile = nil
@@ -94,9 +107,25 @@ struct CloudSettings: View {
     @StateObject private var account = CloudAccount.shared
     @AppStorage("gloss.auto") private var automatic = false
     @AppStorage(CloudAPI.serverKey) private var server = ""
+    @AppStorage(CustomModel.storageKey) private var customModelData: Data?
+    private var customModel: CustomModel? { _ = customModelData; return CustomModel.active }
+    #if DEBUG
+    @State private var password = ""
+    #endif
 
     var body: some View {
         Form {
+            Section {
+                NavigationLink {
+                    CustomModelSettings()
+                } label: {
+                    LabeledContent(L("自定义模型", "Custom Model"),
+                                   value: customModel?.model ?? L("未使用", "Off"))
+                }
+            } footer: {
+                Text(L("填入自己的大模型 API Key 后，本句释义和整本翻译直接调用你的模型，无需登录。",
+                       "With your own model API key, explanations and whole-book translation call your model directly. No sign-in needed."))
+            }
             if let profile = account.profile {
                 Section(L("账户", "Account")) {
                     LabeledContent(L("身份", "Status"), value: status(profile))
@@ -133,12 +162,21 @@ struct CloudSettings: View {
                     Text(L("登录后可使用本句释义、整本翻译和公版书库。每月免费整本翻译一本书。",
                            "Sign in to explain words, translate whole books and browse the public-domain library. One free book translation every month."))
                 }
+                #if DEBUG
+                Section {
+                    SecureField(L("密码", "Password"), text: $password)
+                    Button(L("用密码登录", "Sign In with Password")) { Task { await account.signIn(password: password); password = "" } }
+                        .disabled(account.busy || password.isEmpty)
+                } header: { Text(L("开发登录", "Developer Sign-In")) } footer: {
+                    Text(L("仅调试版本显示。密码设置在服务器的 DEV_LOGIN_PASSWORD。", "Debug builds only. The password is DEV_LOGIN_PASSWORD on the server."))
+                }
+                #endif
             }
             Section {
                 Toggle(L("点词时自动获取本句释义", "Explain on Tap"), isOn: $automatic)
             } footer: {
-                Text(L("本句释义会把所点的单词和它所在的句子发送到一页的服务器；相同的词和句子会直接使用已有解释。",
-                       "Explanations send the tapped word and its sentence to Folio’s server. A word already explained in the same sentence is reused."))
+                Text(L("本句释义会把所点的单词和它所在的句子发送到自定义模型（如已设置）或一页的服务器。",
+                       "Explanations send the tapped word and its sentence to your custom model if set, otherwise to Folio’s server."))
             }
             Section {
                 TextField(CloudAPI.defaultServer, text: $server)
@@ -347,3 +385,223 @@ struct CatalogSearch: View {
         } catch { message = error.localizedDescription }
     }
 }
+
+/// Settings > Custom Model: provider, address, model name and API key for calling a model directly.
+struct CustomModelSettings: View {
+    @State private var config = CustomModel.load()
+    @State private var key = ""
+    @State private var hasKey = ModelKey.load() != nil
+    @State private var testing = false
+    @State private var result: String?
+
+    private var preset: CustomModel.Preset? { CustomModel.presets.first { $0.id == config.preset } }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(L("使用自定义模型", "Use Custom Model"), isOn: $config.enabled)
+            } footer: {
+                Text(L("打开后，本句释义和整本翻译都直接调用这里的模型，不经过一页的服务器，费用由你的模型服务商收取。",
+                       "When on, explanations and whole-book translation call this model directly, not Folio’s server. Your provider bills you."))
+            }
+            Section(L("模型", "Model")) {
+                Picker(L("服务商", "Provider"), selection: Binding(get: { config.preset }, set: choose)) {
+                    ForEach(CustomModel.presets) { Text($0.name).tag($0.id) }
+                }
+                if config.preset == "custom" {
+                    Picker(L("接口格式", "API Format"), selection: $config.format) {
+                        Text("OpenAI").tag(CustomModel.Format.openai)
+                        Text("Anthropic").tag(CustomModel.Format.anthropic)
+                    }
+                }
+                TextField(L("接口地址", "API Address"), text: $config.baseURL)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                TextField(L("模型名称，例如 \(placeholder)", "Model name, e.g. \(placeholder)"), text: $config.model)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            Section {
+                SecureField(hasKey ? L("已保存，输入新的以替换", "Saved. Type a new one to replace it") : "API Key", text: $key)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit(saveKey)
+                if hasKey {
+                    Button(L("删除 API Key", "Remove API Key"), role: .destructive) {
+                        ModelKey.delete()
+                        hasKey = false
+                    }
+                }
+            } header: { Text("API Key") } footer: {
+                Text(preset?.needsKey == false
+                     ? L("本地模型（如 Ollama）通常不需要 Key。iPad 上访问电脑里的 Ollama，请把 localhost 换成电脑的局域网地址。",
+                         "Local models such as Ollama usually need no key. To reach Ollama on your computer, replace localhost with its network address.")
+                     : L("Key 只保存在这台设备的钥匙串里，不会上传。", "The key stays in this device’s keychain and is never uploaded."))
+            }
+            Section {
+                Button {
+                    Task { await test() }
+                } label: {
+                    HStack { Text(L("测试连接", "Test Connection")); Spacer(); if testing { ProgressView() } }
+                }.disabled(testing)
+                if let result { Text(verbatim: result).font(.callout).foregroundStyle(.secondary) }
+            }
+        }
+        .scrollContentBackground(.hidden).background(Paper.background)
+        .navigationTitle(L("自定义模型", "Custom Model"))
+        .onChange(of: config) { _, value in value.save() }
+        .onDisappear(perform: saveKey)
+    }
+
+    private var placeholder: String {
+        switch config.preset {
+        case "anthropic": "claude-sonnet-5-5"
+        case "deepseek": "deepseek-chat"
+        case "ollama": "qwen3"
+        default: "model-name"
+        }
+    }
+
+    private func choose(_ id: String) {
+        guard let chosen = CustomModel.presets.first(where: { $0.id == id }) else { return }
+        config.preset = chosen.id
+        config.format = chosen.format
+        config.baseURL = chosen.baseURL
+        config.model = chosen.model
+    }
+
+    private func saveKey() {
+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        ModelKey.save(key)
+        key = ""
+        hasKey = ModelKey.load() != nil
+    }
+
+    private func test() async {
+        saveKey()
+        config.save()
+        testing = true
+        defer { testing = false }
+        do {
+            let text = try await ModelClient(config: config).explain(word: "bank", sentence: "They sat on the bank of the river.")
+            result = L("连接成功：", "Connected: ") + text
+        } catch {
+            result = error.localizedDescription
+        }
+    }
+}
+
+/// Reader > Translate Whole Book with a custom model: translates on the device in batches, saving after each
+/// one so an interrupted translation continues where it stopped.
+struct LocalTranslation: View {
+    let volume: Volume
+    let book: Book
+    let config: CustomModel
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var plan: TranslationPlan?
+    @State private var done = 0
+    @State private var running: Task<Void, Never>?
+    @State private var message: String?
+    static let versionName = "模型译文"
+    private static let parallel = 3
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent(L("模型", "Model"), value: config.model)
+                } footer: {
+                    Text(L("翻译在这台设备上进行，请保持一页在前台、屏幕常亮。中途停止后再次打开会接着翻译。",
+                           "Translation runs on this device. Keep Folio open; the screen stays on. If it stops, open this again to continue."))
+                }
+                if let plan {
+                    Section(L("进度", "Progress")) {
+                        ProgressView(value: Double(done), total: Double(max(plan.total, 1)))
+                        Text(L("\(done) / \(plan.total) 段", "\(done) of \(plan.total) passages")).monospacedDigit()
+                    }
+                    if running != nil {
+                        Button(L("停止", "Stop"), role: .destructive) { running?.cancel() }
+                    } else if done < plan.total {
+                        Button(plan.alreadyDone > 0 ? L("继续翻译", "Continue") : L("开始翻译", "Start Translation")) { start() }
+                    } else {
+                        Label(L("已全部翻译", "Fully translated"), systemImage: "checkmark.circle")
+                    }
+                }
+                if let message { Section { Text(verbatim: message).foregroundStyle(.secondary) } }
+            }
+            .navigationTitle(L("整本翻译", "Translate Book")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("关闭", "Close")) { running?.cancel(); dismiss() } } }
+            .task { load() }
+            .onDisappear { running?.cancel() }
+        }
+    }
+
+    private func existing() throws -> [ChapterVersion] {
+        let key = book.id, name = Self.versionName
+        return try context.fetch(FetchDescriptor<ChapterVersion>(predicate: #Predicate { $0.bookKey == key && $0.name == name }))
+    }
+
+    private func load() {
+        do {
+            let versions = try existing()
+            let done = book.chapters.indices.map { index in versions.first { $0.chapter == index }?.values ?? [:] }
+            let plan = TranslationPlan(book: book, done: done)
+            self.plan = plan
+            self.done = plan.alreadyDone
+        } catch { message = error.localizedDescription }
+    }
+
+    private func start() {
+        guard let plan else { return }
+        message = nil
+        UIApplication.shared.isIdleTimerDisabled = true
+        let client = ModelClient(config: config)
+        let title = book.title, author = book.author
+        running = Task {
+            defer {
+                UIApplication.shared.isIdleTimerDisabled = false
+                running = nil
+            }
+            do {
+                try await withThrowingTaskGroup(of: [(TranslationPlan.Item, String)].self) { group in
+                    var pending = plan.batches.makeIterator()
+                    func addNext() {
+                        guard let batch = pending.next() else { return }
+                        group.addTask {
+                            let out = try await client.translate(batch.map(\.text), title: title, author: author)
+                            return Array(zip(batch, out))
+                        }
+                    }
+                    for _ in 0..<Self.parallel { addNext() }
+                    while let finished = try await group.next() {
+                        try save(finished)
+                        addNext()
+                    }
+                }
+                volume.preferredVersion = Self.versionName
+                try context.save()
+                load()
+            } catch is CancellationError {
+                message = L("已停止，下次打开会接着翻译。", "Stopped. Open this again to continue.")
+            } catch {
+                message = error.localizedDescription + "\n" + L("已翻译的部分已保存，可以稍后继续。", "What’s translated so far is saved; you can continue later.")
+            }
+        }
+    }
+
+    private func save(_ results: [(TranslationPlan.Item, String)]) throws {
+        let versions = try existing()
+        for (chapter, items) in Dictionary(grouping: results, by: { $0.0.chapter }) {
+            let version = versions.first { $0.chapter == chapter } ?? {
+                let created = ChapterVersion(book: book.id, chapter: chapter, name: Self.versionName)
+                context.insert(created)
+                return created
+            }()
+            var values = version.values
+            for (item, text) in items { values[item.index] = text }
+            version.payload = try JSONEncoder().encode(values)
+        }
+        if volume.preferredVersion == nil { volume.preferredVersion = Self.versionName }
+        try context.save()
+        done += results.count
+    }
+}
+

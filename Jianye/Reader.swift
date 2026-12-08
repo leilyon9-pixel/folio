@@ -63,7 +63,7 @@ struct Reader: View {
                           let tapped = WordLookup(key: key, word: word, meaning: ChineseDictionary.definition(for: word),
                                                   sentence: sentence, source: side, screenY: screenY)
                           lookup = tapped
-                          if glossAuto, CloudToken.load() != nil { explain(tapped) }
+                          if glossAuto, CustomModel.active != nil || CloudToken.load() != nil { explain(tapped) }
                       },
                       missed: { fraction in pageTap(at: fraction) }) { excerpt in
             selectedQuote = "\(side) · \(excerpt)"
@@ -227,7 +227,11 @@ struct Reader: View {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { sheet = nil } } }
                 }
             case .cloud:
-                CloudTranslation(volume: volume, book: book)
+                if let custom = CustomModel.active {
+                    LocalTranslation(volume: volume, book: book, config: custom)
+                } else {
+                    CloudTranslation(volume: volume, book: book)
+                }
             }
         }
         .onAppear { volume.lastOpened = .now }
@@ -255,12 +259,17 @@ struct Reader: View {
         case .loading, .text: return
         case .failed, nil: break
         }
-        guard CloudToken.load() != nil else { sheet = .gloss; return }
+        let custom = CustomModel.active
+        guard custom != nil || CloudToken.load() != nil else { sheet = .gloss; return }
         glosses[id] = .loading
         let entryKey = lookup.key
         Task {
             do {
-                let text = try await CloudAPI().explain(word: lookup.word, sentence: lookup.sentence)
+                let text = if let custom {
+                    try await ModelClient(config: custom).explain(word: lookup.word, sentence: lookup.sentence)
+                } else {
+                    try await CloudAPI().explain(word: lookup.word, sentence: lookup.sentence)
+                }
                 glosses[id] = .text(text)
                 attach(text, toVocabulary: entryKey)
             } catch CloudError.signedOut {

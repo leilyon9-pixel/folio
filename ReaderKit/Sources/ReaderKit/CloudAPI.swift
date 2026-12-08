@@ -83,6 +83,13 @@ public struct CloudAPI: Sendable {
         return response.user
     }
 
+    /// Debug builds signed by a free developer team can't use Sign in with Apple; they use the server's dev password.
+    public func signIn(password: String) async throws -> Profile {
+        let response: SignInResponse = try await call("POST", "v1/auth/password", body: ["password": password])
+        CloudToken.save(response.token)
+        return response.user
+    }
+
     public func signOut() async {
         _ = try? await send("POST", "v1/auth/signout", body: [String: String]())
         CloudToken.delete()
