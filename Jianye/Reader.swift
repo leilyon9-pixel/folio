@@ -53,7 +53,6 @@ struct Reader: View {
     }
     private var translated: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ColumnLabel(title: edition.map { L("译文", "Translation") + " · " + $0.name } ?? L("译文", "Translation"), language: nil)
             if let translation { passage(translation, side: edition?.name ?? L("示例译文", "Sample translation")) }
             else {
                 Text(L("本段尚无译文", "No translation for this passage yet.")).foregroundStyle(.secondary)
@@ -130,7 +129,7 @@ struct Reader: View {
                 .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
                     let dx = drag.translation.width, dy = drag.translation.height
                     // Swipe left for the next passage, right for the previous one; vertical drags scroll.
-                    guard !circleFinger, CACurrentMediaTime() - PassageView.lastHold > 0.5,
+                    guard !circleFinger, CACurrentMediaTime() - PassageView.lastSelection > 0.5,
                           abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
                     turn(dx < 0 ? 1 : -1)
                 })
@@ -154,9 +153,16 @@ struct Reader: View {
                     }
                 }
                 if chrome { translationStatus.transition(.opacity) }
+                if !chrome {
+                    ReadingClock()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, geo.size.width >= 750 ? 42 : 20)
+                        .padding(.bottom, 2)
+                        .transition(.opacity)
+                }
                 if circleFinger {
                     HStack {
-                        Text(L("圈住要记的文字，抬手后开始写笔记。", "Circle the text to note, then lift to start writing.")).font(.caption)
+                        Text(L("用手指圈住要记的文字，抬手后开始写笔记。", "Circle the text with your finger, then lift to start writing.")).font(.caption)
                         Spacer()
                         Button(L("取消圈选", "Stop Circling")) { circleFinger = false }
                     }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
@@ -173,6 +179,12 @@ struct Reader: View {
                         .disabled(book.moved(from: place, by: 1) == nil)
                         .accessibilityLabel(L("下一段", "Next Passage")).keyboardShortcut(.rightArrow, modifiers: [])
                     Spacer()
+                    Button { circleFinger.toggle() } label: {
+                        Label(L("圈选", "Circle"), systemImage: "lasso").font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44).padding(.horizontal, 8)
+                            .background(circleFinger ? Paper.card : .clear, in: Capsule())
+                    }
+                    .accessibilityHint(L("打开后用手指圈住文字，抬手即可写笔记", "Then circle text with your finger and lift to write a note"))
                     Button { selectedQuote = nil; sheet = .editor } label: {
                         Label(L("写笔记", "Write Note"), systemImage: "square.and.pencil").font(.subheadline.weight(.medium))
                             .frame(minHeight: 44)
@@ -183,6 +195,7 @@ struct Reader: View {
             }
         }
         .background(Paper.background).navigationTitle(BookSource.shownTitle(key: book.id, title: book.title)).navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         .toolbarVisibility(chrome ? .visible : .hidden, for: .navigationBar)
         .toolbarBackground(Paper.background, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
@@ -210,7 +223,6 @@ struct Reader: View {
                     Picker(L("外观", "Appearance"), selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                     }
-                    Toggle(L("手指圈选（不按住也能圈）", "Circle with Finger"), isOn: $circleFinger)
                     if !editions.isEmpty {
                         Picker(L("当前译本", "Translation"), selection: Binding(get: { edition?.name ?? "" }, set: { volume.preferredVersion = $0 })) {
                             ForEach(editions) { Text($0.name).tag($0.name) }
@@ -309,8 +321,6 @@ struct Reader: View {
 
     private var original: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // One column needs no label; side by side, the labels tell the columns apart.
-            if landscape { ColumnLabel(title: L("原文", "Original"), language: book.language) }
             passage(text, side: L("原文", "Original"))
         }
     }
@@ -394,21 +404,6 @@ struct Reader: View {
         do { try context.save() } catch { message = error.localizedDescription }
     }
 }
-
-private struct ColumnLabel: View {
-    let title: String
-    let language: String?
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title).fontWeight(.semibold).foregroundStyle(Paper.tint)
-            if let language {
-                Text(Locale(identifier: UILanguage.isEnglish ? "en" : "zh-Hans").localizedString(forIdentifier: language) ?? language)
-                    .foregroundStyle(.secondary)
-            }
-        }.font(.caption)
-    }
-}
-
 
 private struct ExchangeDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.plainText] }
@@ -802,7 +797,7 @@ private struct CirclePassage: UIViewRepresentable {
     }
 }
 
-private final class PassageView: UITextView {
+private final class PassageView: UITextView, UIEditMenuInteractionDelegate {
     /// The noted text, and whether it was marked with Pencil (the note then opens for handwriting).
     var selected: ((String, Bool) -> Void)?
     var pronounce: ((String, String, CGFloat) -> Void)?
@@ -810,12 +805,18 @@ private final class PassageView: UITextView {
     var missed: ((CGFloat) -> Void)?
     /// When a passage last handled a tap, so the page-level tap handler can stand aside.
     static var lastTap: CFTimeInterval = 0
-    /// When a finger last marked text by holding, so the page-level swipe doesn't also turn the page.
-    static var lastHold: CFTimeInterval = 0
+    /// When a finger last marked text, so the page-level swipe doesn't also turn the page.
+    static var lastSelection: CFTimeInterval = 0
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(readWord(_:)))
-    /// Hold a finger on the text to note it: lift in place for the sentence, drag across to mark a span,
-    /// or draw a loop around it, the same as circling with Pencil.
+    /// Hold a word to start marking: drag to extend the mark word by word, or draw a loop to mark what it
+    /// encloses. On lift a menu offers “Write Note” and “Copy”.
     private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(mark(_:)))
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
+    private var markColor = UIColor.clear
+    /// The passage as configured, without the mark's background color.
+    private var content: NSAttributedString?
+    private var marked: NSRange?
+    private var anchor: NSRange?
     private var holdPath = UIBezierPath()
     private var holdStart = CGPoint.zero
     private let trace = CAShapeLayer()
@@ -827,6 +828,8 @@ private final class PassageView: UITextView {
             isEditable = false
             isSelectable = false
             isScrollEnabled = false
+            // No safe-area insets: text, touches and the mark layer then share one coordinate space.
+            contentInsetAdjustmentBehavior = .never
             backgroundColor = .clear
             textContainerInset = .zero
             textContainer.lineFragmentPadding = 0
@@ -837,9 +840,12 @@ private final class PassageView: UITextView {
             addGestureRecognizer(circle)
             tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             addGestureRecognizer(tap)
-            hold.minimumPressDuration = 0.4
+            hold.minimumPressDuration = 0.35
             hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             addGestureRecognizer(hold)
+            // A hold that turns into marking is not also a word lookup.
+            tap.require(toFail: hold)
+            addInteraction(menu)
             circle.delegate = circle
             isAccessibilityElement = true
             accessibilityTraits = .staticText
@@ -848,18 +854,25 @@ private final class PassageView: UITextView {
         circle.allowedTouchTypes = (finger ? [UITouch.TouchType.pencil, .direct] : [.pencil]).map { NSNumber(value: $0.rawValue) }
         tap.isEnabled = !finger
         hold.isEnabled = !finger
+        markColor = tint.withAlphaComponent(0.25)
         trace.strokeColor = tint.resolvedColor(with: traitCollection).cgColor
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 8
         let font = UIFont(name: "Georgia", size: size) ?? UIFont.systemFont(ofSize: size)
-        let content = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
-        if !attributedText.isEqual(to: content) { attributedText = content }
+        let fresh = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+        if content?.isEqual(to: fresh) != true {
+            if marked != nil { clearMark() }
+            content = fresh
+            attributedText = fresh
+        }
         accessibilityLabel = string
     }
 
 
     @objc private func readWord(_ gesture: UITapGestureRecognizer) {
         PassageView.lastTap = CACurrentMediaTime()
+        // A tap while text is marked just clears the mark.
+        if marked != nil { clearMark(); return }
         let point = gesture.location(in: self)
         let layout = layoutManager
         layout.ensureLayout(for: textContainer)
@@ -884,36 +897,69 @@ private final class PassageView: UITextView {
         if let excerpt = enclosed(by: path) { selected?(excerpt, gesture.pencil) }
     }
 
+    // MARK: Marking text with a finger
+
     @objc private func mark(_ gesture: UILongPressGestureRecognizer) {
         let point = gesture.location(in: self)
-        PassageView.lastHold = CACurrentMediaTime()
+        PassageView.lastSelection = CACurrentMediaTime()
         switch gesture.state {
         case .began:
+            guard let index = characterIndex(at: point) else { gesture.state = .cancelled; return }
+            menu.dismissMenu()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             holdStart = point
             holdPath = UIBezierPath()
             holdPath.move(to: point)
+            anchor = wordRange(at: index)
+            show(anchor)
         case .changed:
             holdPath.addLine(to: point)
             trace.path = holdPath.cgPath
+            if let anchor, let index = characterIndex(at: point) {
+                show(NSUnionRange(anchor, wordRange(at: index)))
+            }
         case .ended:
             trace.path = nil
             holdPath.addLine(to: point)
             let box = holdPath.bounds
-            let loop = box.width > 8 && box.height > 8 &&
-                hypot(point.x - holdStart.x, point.y - holdStart.y) <= min(32, max(10, min(box.width, box.height) * 0.65))
-            let excerpt: String?
-            if loop {
-                excerpt = enclosed(by: holdPath)
-            } else if box.width < 12 && box.height < 12 {
-                excerpt = characterIndex(at: holdStart).flatMap { EnglishWord.sentence(at: $0, in: text) }
-            } else {
-                excerpt = swept(from: holdStart, to: point)
-            }
-            if let excerpt, !excerpt.isEmpty { selected?(excerpt, false) }
+            let loop = box.width > 30 && box.height > 20 &&
+                hypot(point.x - holdStart.x, point.y - holdStart.y) <= min(40, max(14, min(box.width, box.height) * 0.65))
+            if loop, let enclosed = enclosedRange(by: holdPath) { show(enclosed) }
+            guard marked != nil else { return }
+            menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
         default:
             trace.path = nil
+            clearMark()
         }
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let marked else { return nil }
+        let excerpt = (text as NSString).substring(with: marked).trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = UIAction(title: L("写笔记", "Write Note"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
+            self?.clearMark()
+            self?.selected?(excerpt, false)
+        }
+        let copy = UIAction(title: L("复制", "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            UIPasteboard.general.string = excerpt
+            self?.clearMark()
+        }
+        return UIMenu(children: [note, copy])
+    }
+
+    /// Marks text by giving it a background color, so the mark sits exactly on the drawn text.
+    private func show(_ range: NSRange?) {
+        let length = textStorage.length
+        textStorage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: length))
+        marked = range.flatMap { $0.length > 0 && NSMaxRange($0) <= length ? $0 : nil }
+        if let marked { textStorage.addAttribute(.backgroundColor, value: markColor, range: marked) }
+    }
+
+    private func clearMark() {
+        show(nil)
+        anchor = nil
+        menu.dismissMenu()
     }
 
     private func characterIndex(at point: CGPoint) -> Int? {
@@ -925,19 +971,23 @@ private final class PassageView: UITextView {
         return layout.characterIndexForGlyph(at: glyph)
     }
 
-    /// The text from the word under one point to the word under the other, as a highlighter would mark it.
-    private func swept(from start: CGPoint, to end: CGPoint) -> String? {
-        guard let a = characterIndex(at: start), let b = characterIndex(at: end) else { return nil }
+    /// The word around a character (or the character itself when it isn't part of a word).
+    private func wordRange(at index: Int) -> NSRange {
         let string = text as NSString
-        var lower = min(a, b), upper = max(a, b) + 1
         let word = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'’-"))
         func isWord(_ i: Int) -> Bool { UnicodeScalar(string.character(at: i)).map(word.contains) ?? false }
+        guard index < string.length, isWord(index) else { return NSRange(location: min(index, max(string.length - 1, 0)), length: 1) }
+        var lower = index, upper = index + 1
         while lower > 0, isWord(lower - 1) { lower -= 1 }
         while upper < string.length, isWord(upper) { upper += 1 }
-        return string.substring(with: NSRange(location: lower, length: upper - lower)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return NSRange(location: lower, length: upper - lower)
     }
 
     private func enclosed(by original: UIBezierPath) -> String? {
+        enclosedRange(by: original).map { (text as NSString).substring(with: $0) }
+    }
+
+    private func enclosedRange(by original: UIBezierPath) -> NSRange? {
         let path = original.copy() as! UIBezierPath
         path.close()
         let layout = layoutManager
@@ -954,7 +1004,8 @@ private final class PassageView: UITextView {
         }
         guard let first else { return nil }
         let range = layout.characterRange(forGlyphRange: NSRange(location: first, length: last-first+1), actualGlyphRange: nil)
-        return (text as NSString).substring(with: range)
+        // A loop rarely lands on word edges; take whole words at both ends.
+        return NSUnionRange(wordRange(at: range.location), wordRange(at: NSMaxRange(range) - 1))
     }
 }
 
@@ -1009,4 +1060,29 @@ private final class LoopGesture: UIGestureRecognizer, UIGestureRecognizerDelegat
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
     override func reset() { super.reset(); path = UIBezierPath(); count = 0 }
+}
+
+/// The time and battery, small and faint in the corner while the status bar is hidden for reading.
+private struct ReadingClock: View {
+    @State private var battery = ReadingClock.level
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            HStack(spacing: 10) {
+                Text(context.date, format: .dateTime.hour().minute())
+                if let battery { Text(battery, format: .percent) }
+            }
+            .font(.caption2).monospacedDigit()
+            .foregroundStyle(Paper.ink.opacity(0.6))
+        }
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true; battery = Self.level }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in battery = Self.level }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Nil where the level is unknown, as in the simulator.
+    private static var level: Double? {
+        let value = UIDevice.current.batteryLevel
+        return value < 0 ? nil : Double(value)
+    }
 }
