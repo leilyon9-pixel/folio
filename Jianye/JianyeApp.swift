@@ -4,7 +4,7 @@ import ReaderKit
 
 @main
 struct JianyeApp: App {
-    @AppStorage("reader.paper") private var theme = "暖纸"
+    init() { Appearance.migrateNightPaper() }
     var body: some Scene {
         WindowGroup {
             GeometryReader { window in
@@ -15,7 +15,7 @@ struct JianyeApp: App {
                     .environment(\.landscapeReading,
                                   width > window.size.height + insets.top + insets.bottom && width >= 600)
                     .tint(Paper.tint)
-            }.ignoresSafeArea(.keyboard).preferredColorScheme(theme == "夜读" ? .dark : .light)
+            }.ignoresSafeArea(.keyboard).modifier(AppearanceFollower())
         }
         .modelContainer(for: [Volume.self, MarginNote.self, SavedTranslation.self, ChapterVersion.self, VocabularyEntry.self])
     }
@@ -32,13 +32,72 @@ extension EnvironmentValues {
     }
 }
 
+/// Light or dark is chosen apart from the paper, so both papers work by day and by night.
+enum Appearance: String, CaseIterable {
+    case system, light, dark
+    static let storageKey = "app.appearance"
+
+    var name: String {
+        switch self {
+        case .system: L("跟随系统", "System")
+        case .light: L("浅色", "Light")
+        case .dark: L("深色", "Dark")
+        }
+    }
+
+    /// Sets the style on every window, which also reaches sheets and popovers.
+    @MainActor static func apply(_ value: String) {
+        let style: UIUserInterfaceStyle = switch Appearance(rawValue: value) {
+        case .light: .light
+        case .dark: .dark
+        default: .unspecified
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.overrideUserInterfaceStyle = style }
+        }
+    }
+
+    /// Night used to be a paper. Readers who chose it keep a dark app on the sage paper, whose dark side matches it.
+    static func migrateNightPaper() {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "reader.paper") == "夜读" else { return }
+        defaults.set("灰绿", forKey: "reader.paper")
+        defaults.set(Appearance.dark.rawValue, forKey: storageKey)
+    }
+}
+
+extension View {
+    /// Rows sit on a sheet of the current paper instead of the system's white or cool gray.
+    func paperRows() -> some View {
+        listRowBackground(Paper.sheet).listRowSeparatorTint(Paper.divider)
+    }
+    /// The list itself shows the paper behind its rows.
+    func paperList() -> some View {
+        scrollContentBackground(.hidden).background(Paper.background)
+    }
+}
+
+/// Watches the appearance setting from inside the view tree, where changes reliably arrive.
+private struct AppearanceFollower: ViewModifier {
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
+    func body(content: Content) -> some View {
+        content
+            .onAppear { Appearance.apply(appearance) }
+            .onChange(of: appearance) { Appearance.apply($1) }
+    }
+}
+
 enum Paper {
-    static var background: Color { adaptive(green ? 0xe7ede2 : 0xf4f0e6, 0x232622) }
     static var green: Bool { UserDefaults.standard.string(forKey: "reader.paper") == "灰绿" }
-    static var ink: Color { adaptive(green ? 0x2c342c : 0x302f29, 0xdddcd0) }
+    static var background: Color { green ? adaptive(0xe7ede2, 0x232622) : adaptive(0xf4f0e6, 0x262420) }
+    static var ink: Color { green ? adaptive(0x2c342c, 0xdddcd0) : adaptive(0x302f29, 0xe2ddd1) }
+    /// Surfaces that hold writing, such as the note field and the handwriting canvas.
+    static var sheet: Color { green ? adaptive(0xf5f8f2, 0x2c302b) : adaptive(0xfbf9f3, 0x302d28) }
+    static var card: Color { green ? adaptive(0xdde6d6, 0x2a382e) : adaptive(0xe6ebde, 0x2f3a2f) }
+    static var divider: Color { green ? adaptive(0xcbd3c5, 0x414941) : adaptive(0xd4d3c7, 0x46443d) }
     static let tint = adaptive(0x375548, 0xa6ceb7)
-    static let card = adaptive(0xe6ebde, 0x2a382e)
-    static let divider = adaptive(0xd4d3c7, 0x414941)
+    /// Placeholder covers for imported books.
+    static let cover = adaptive(0x2b4d3d, 0x34503f)
 
     static func adaptive(_ light: Int, _ dark: Int) -> Color {
         Color(uiColor: UIColor { traits in
@@ -199,11 +258,10 @@ enum ReadingSession {
 
 /// Names for the reading options; the stored values stay the same in either language.
 enum ReadingOptions {
-    static let papers = ["暖纸", "灰绿", "夜读"]
+    static let papers = ["暖纸", "灰绿"]
     static func paperName(_ value: String) -> String {
         switch value {
         case "灰绿": L("灰绿", "Sage")
-        case "夜读": L("夜读", "Night")
         default: L("暖纸", "Warm Paper")
         }
     }
@@ -222,7 +280,7 @@ struct Profile: View {
     @Query private var notes: [MarginNote]
 
     var body: some View {
-        List {
+        List { Group {
             Section {
                 HStack(spacing: 0) {
                     stat(volumes.count, L("藏书", "Books"))
@@ -239,7 +297,7 @@ struct Profile: View {
                     }
                 }
             }
-        }
+        }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
         .navigationTitle(L("我的", "Me"))
     }
@@ -256,14 +314,20 @@ struct AppSettings: View {
     @AppStorage(UILanguage.storageKey) private var language = UILanguage.system.rawValue
     @AppStorage("reader.typeSize") private var typeSize = 1
     @AppStorage("reader.paper") private var paper = "暖纸"
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
 
     var body: some View {
-        Form {
+        Form { Group {
             Section(L("语言", "Language")) {
                 Picker(L("界面语言", "Interface Language"), selection: $language) {
                     Text(L("跟随系统", "System")).tag(UILanguage.system.rawValue)
                     Text(verbatim: "中文").tag(UILanguage.chinese.rawValue)
                     Text(verbatim: "English").tag(UILanguage.english.rawValue)
+                }
+            }
+            Section(L("外观", "Appearance")) {
+                Picker(L("浅色与深色", "Light and Dark"), selection: $appearance) {
+                    ForEach(Appearance.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                 }
             }
             Section(L("阅读", "Reading")) {
@@ -282,7 +346,7 @@ struct AppSettings: View {
                 Text(L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
                        "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books."))
             }
-        }
+        }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
         .navigationTitle(L("设置", "Settings"))
     }
@@ -314,7 +378,7 @@ struct BookCover: View {
                 Image("WaldenCover").resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color(red: 0.17, green: 0.30, blue: 0.24)
+                    Paper.cover
                     Image(systemName: "book.closed").font(.title3).foregroundStyle(.white)
                 }
             }

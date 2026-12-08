@@ -132,6 +132,18 @@ public struct CloudAPI: Sendable {
         }
     }
 
+    /// Translations for just these paragraph hashes (only the pages the device still needs).
+    public func translations(bookID: Int, hashes: [String]) async throws -> [String: String] {
+        var found: [String: String] = [:]
+        let unique = Array(Set(hashes))
+        for start in stride(from: 0, to: unique.count, by: 5000) {
+            let chunk = Array(unique[start..<min(start + 5000, unique.count)])
+            let response: TranslationsResponse = try await call("POST", "v1/books/\(bookID)/translations", body: ["hashes": chunk])
+            found.merge(response.translations) { _, new in new }
+        }
+        return found
+    }
+
     public func search(_ query: String) async throws -> [CatalogBook] {
         var components = URLComponents(url: base.appendingPathComponent("v1/catalog/search"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -180,7 +192,9 @@ public struct CloudAPI: Sendable {
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
-        do { return try Self.decoder.decode(T.self, from: data) } catch { throw CloudError.unavailable }
+        do { return try Self.decoder.decode(T.self, from: data) } catch {
+            throw CloudError.serverFailed(L("无法读取服务器的回应（服务器版本可能过旧）。", "Couldn’t read the server’s response (the server may be out of date)."))
+        }
     }
 
     @discardableResult
@@ -218,6 +232,8 @@ public struct CloudAPI: Sendable {
 public enum CloudError: LocalizedError, Equatable {
     case signedOut, quotaExceeded, glossLimit, notPublicDomain, tooLarge, offline, unavailable
     case rejected(String)
+    /// The server answered with an error and said why (for example the model provider failed).
+    case serverFailed(String)
 
     init(status: Int, body: Data) {
         let detail = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["detail"] as? String ?? ""
@@ -227,7 +243,8 @@ public enum CloudError: LocalizedError, Equatable {
         case (429, _): self = .glossLimit
         case (413, _): self = .tooLarge
         case (_, "not_public_domain"), (_, "not_in_public_domain_catalog"): self = .notPublicDomain
-        case (500..., _), (0, _): self = .unavailable
+        case (500..., ""), (0, _): self = .unavailable
+        case (500..., _): self = .serverFailed(detail)
         default: self = .rejected(detail.isEmpty ? "HTTP \(status)" : detail)
         }
     }
@@ -242,6 +259,7 @@ public enum CloudError: LocalizedError, Equatable {
         case .offline: L("无法连接服务器，请检查网络。", "Couldn’t reach the server. Check your connection.")
         case .unavailable: L("服务器暂时不可用，请稍后再试。", "The server is unavailable. Try again later.")
         case .rejected(let detail): L("请求失败：\(detail)", "Request failed: \(detail)")
+        case .serverFailed(let detail): L("服务器出错：\(detail)", "Server error: \(detail)")
         }
     }
 }

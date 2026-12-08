@@ -23,13 +23,13 @@ struct Notebook: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            List { Group {
                 Picker(L("日期", "Date"), selection: $yesterday) {
                     Text(L("全部", "All")).tag(false)
                     Text(L("昨天", "Yesterday")).tag(true)
                 }.pickerStyle(.segmented)
                 let filtered = notes.filter { !yesterday || Calendar.current.isDateInYesterday($0.modified) }
-                if filtered.isEmpty { Text(yesterday ? L("昨天没有修改过笔记", "No notes were edited yesterday.") : L("圈出想记的文字，就可以写下第一条笔记。", "Circle the text you want to keep to write your first note.")).foregroundStyle(.secondary) }
+                if filtered.isEmpty { Text(yesterday ? L("昨天没有修改过笔记", "No notes were edited yesterday.") : L("在正文上长按一句话，或按住拖过一段文字，就可以写下第一条笔记；也可以用 Apple Pencil 圈选。", "Press and hold a sentence, or hold and drag across some text, to write your first note. You can also circle text with Apple Pencil.")).foregroundStyle(.secondary) }
                 ForEach(filtered) { note in
                     let place = Place(note.chapterIndex, note.passageIndex)
                     if book.contains(place) {
@@ -49,7 +49,7 @@ struct Notebook: View {
                         }
                     }
                 }
-            }
+            }.paperRows() }.paperList()
             .navigationTitle(L("本书笔记", "Notes in This Book"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { dismiss() } } }
             .sheet(item: $editing) { note in
@@ -100,6 +100,7 @@ struct NoteEditor: View {
     let book: Book
     let place: Place
     var selection: String? = nil
+    var startWithInk = false
     var editing: MarginNote? = nil
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -133,7 +134,7 @@ struct NoteEditor: View {
                             .accessibilityLabel(L("笔记内容", "Note text"))
                             .font(.body).scrollContentBackground(.hidden)
                             .frame(minHeight: 190).padding(10)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 10))
+                            .background(Paper.sheet, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Paper.divider))
                     } else {
                         HStack {
@@ -146,7 +147,7 @@ struct NoteEditor: View {
                                 Toggle(L("手指", "Finger"), isOn: $fingers).fixedSize().font(.footnote)
                             }
                         }
-                        Color.white.aspectRatio(InkCanvas.size.width / InkCanvas.size.height, contentMode: .fit)
+                        Paper.sheet.aspectRatio(InkCanvas.size.width / InkCanvas.size.height, contentMode: .fit)
                             .overlay {
                                 GeometryReader { geo in
                                     InkCanvas(session: drawing, erasing: erasing, fingers: fingers)
@@ -190,7 +191,7 @@ struct NoteEditor: View {
     private func restore() {
         do {
             existing = editing
-            if selection != nil { mode = 1 }
+            if selection != nil && startWithInk { mode = 1 }
             text = existing?.text ?? ""
             initialText = text
             if let ink = existing?.ink {
@@ -240,8 +241,9 @@ struct NoteEditor: View {
         super.init()
         canvas.delegate = self
         canvas.isScrollEnabled = false
-        canvas.overrideUserInterfaceStyle = .light
-        canvas.backgroundColor = .white
+        // Black ink is drawn light in dark mode and saved as black, so exported PDFs stay black on white.
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
         canvas.tool = PKInkingTool(.pen, color: .black, width: 3)
     }
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {

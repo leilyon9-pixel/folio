@@ -109,6 +109,24 @@ extension ReaderKitTests {
         XCTAssertThrowsError(try exchange.translations(from: "[book b]\n[chapter 1]\n[p001]\n一"))
     }
 
+    func testWholeBookExchangeRoundTrip() throws {
+        let book = Book(id: "w", title: "Test", author: "", language: "en", chapters: [
+            Chapter(title: "One", paragraphs: ["First", "Second"]),
+            Chapter(title: "Two", paragraphs: ["Third"]),
+        ])
+        let exchange = BookExchange(book: book)
+        XCTAssertEqual(exchange.text, "[book w]\n[whole book]\n\n[chapter 1]\nOne\n\n[p1-001]\nFirst\n\n[p1-002]\nSecond\n\n[chapter 2]\nTwo\n\n[p2-001]\nThird")
+        let translated = exchange.text
+            .replacingOccurrences(of: "\nOne\n", with: "\n第一章\n")
+            .replacingOccurrences(of: "First", with: "一")
+            .replacingOccurrences(of: "Third", with: "三")
+        XCTAssertEqual(try exchange.translations(from: translated), [0: [0: "一"], 1: [0: "三"]])
+        XCTAssertThrowsError(try exchange.translations(from: exchange.text))
+        XCTAssertThrowsError(try exchange.translations(from: "[book w]\n[whole book]\n[p3-001]\n四"))
+        XCTAssertThrowsError(try exchange.translations(from: "[book x]\n[whole book]\n[p1-001]\n一"))
+        XCTAssertThrowsError(try exchange.translations(from: "[book w]\n[chapter 1]\n[p001]\n一"))
+    }
+
     // MARK: - EPUB structure
 
     private func epub(_ files: [String: String], spine: [String], toc: String? = nil) throws -> Data {

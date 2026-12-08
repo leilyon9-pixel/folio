@@ -13,7 +13,7 @@ struct ImportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     Button { picking = true } label: { Label(L("从「文件」选择", "Choose from Files"), systemImage: "folder") }
                 } footer: { Text(L("支持文字版 EPUB 和 TXT，单本最大 32 MB。", "Text-based EPUB and TXT files up to 32 MB.")) }
@@ -25,7 +25,7 @@ struct ImportSheet: View {
                 if let message {
                     Section { Label(message, systemImage: "exclamationmark.circle").font(.callout) }
                 }
-            }
+            }.paperRows() }.paperList()
             .disabled(operation != nil)
             .safeAreaInset(edge: .bottom) {
                 if operation != nil {

@@ -42,5 +42,6 @@ final class CloudAPITests: XCTestCase {
         XCTAssertEqual(CloudError(status: 400, body: Data(#"{"detail":"not_public_domain"}"#.utf8)), .notPublicDomain)
         XCTAssertEqual(CloudError(status: 401, body: Data()), .signedOut)
         XCTAssertEqual(CloudError(status: 502, body: Data()), .unavailable)
+        XCTAssertEqual(CloudError(status: 502, body: Data(#"{"detail":"gloss_failed: no key"}"#.utf8)), .serverFailed("gloss_failed: no key"))
     }
 }

@@ -105,7 +105,9 @@ final class CloudAccount: ObservableObject {
 /// Settings > Account: sign in, quota, subscription, and the server address used while testing.
 struct CloudSettings: View {
     @StateObject private var account = CloudAccount.shared
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("gloss.auto") private var automatic = false
+    @AppStorage(ChapterTranslator.autoKey) private var autoTranslate = true
     @AppStorage(CloudAPI.serverKey) private var server = ""
     @AppStorage(CustomModel.storageKey) private var customModelData: Data?
     private var customModel: CustomModel? { _ = customModelData; return CustomModel.active }
@@ -114,7 +116,7 @@ struct CloudSettings: View {
     #endif
 
     var body: some View {
-        Form {
+        Form { Group {
             Section {
                 NavigationLink {
                     CustomModelSettings()
@@ -157,7 +159,7 @@ struct CloudSettings: View {
                     SignInWithAppleButton(.signIn) { $0.requestedScopes = [] } onCompletion: { result in
                         Task { await account.signIn(result) }
                     }
-                    .signInWithAppleButtonStyle(.black).frame(height: 48).disabled(account.busy)
+                    .signInWithAppleButtonStyle(scheme == .dark ? .white : .black).id(scheme).frame(height: 48).disabled(account.busy)
                 } footer: {
                     Text(L("登录后可使用本句释义、整本翻译和公版书库。每月免费整本翻译一本书。",
                            "Sign in to explain words, translate whole books and browse the public-domain library. One free book translation every month."))
@@ -171,6 +173,12 @@ struct CloudSettings: View {
                     Text(L("仅调试版本显示。密码设置在服务器的 DEV_LOGIN_PASSWORD。", "Debug builds only. The password is DEV_LOGIN_PASSWORD on the server."))
                 }
                 #endif
+            }
+            Section {
+                Toggle(L("阅读时自动翻译", "Translate While Reading"), isOn: $autoTranslate)
+            } footer: {
+                Text(L("打开一本书就开始翻译当前这一章，并提前翻好下一章；翻好的页陆续出现（横屏对照显示）。只翻你读到的章节，节省用量。免费用户第一次翻译某本书前会先询问，因为会用掉本月的免费额度。",
+                       "Opening a book starts translating the current chapter and the next one; pages appear as they’re done (side by side in landscape). Only chapters you reach are translated. Free accounts are asked before a book uses the monthly free translation."))
             }
             Section {
                 Toggle(L("点词时自动获取本句释义", "Explain on Tap"), isOn: $automatic)
@@ -187,7 +195,7 @@ struct CloudSettings: View {
             if let message = account.message {
                 Section { Text(verbatim: message).font(.callout).foregroundStyle(.secondary) }
             }
-        }
+        }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
         .navigationTitle(L("账户与云端", "Account & Cloud"))
         .task { await account.refresh() }
@@ -216,7 +224,7 @@ struct CloudTranslation: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 if !account.signedIn {
                     Section { NavigationLink(L("登录后使用整本翻译", "Sign In to Translate")) { CloudSettings() } }
                 } else if let job {
@@ -249,7 +257,7 @@ struct CloudTranslation: View {
                     ProgressView()
                 }
                 if let message { Section { Text(verbatim: message).foregroundStyle(.secondary) } }
-            }
+            }.paperRows() }.paperList()
             .navigationTitle(L("整本翻译", "Translate Book")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("关闭", "Close")) { dismiss() } } }
             .task(id: account.signedIn) { if account.signedIn { await check() } }
@@ -329,7 +337,7 @@ struct CatalogSearch: View {
     @State private var message: String?
 
     var body: some View {
-        List {
+        List { Group {
             if !account.signedIn {
                 NavigationLink(L("登录后使用公版书库", "Sign In to Use the Library")) { CloudSettings() }
             }
@@ -350,7 +358,7 @@ struct CatalogSearch: View {
                     }
                 }.disabled(downloading != nil)
             }
-        }
+        }.paperRows() }.paperList()
         .overlay { if searching { ProgressView() } }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: L("书名或作者（英文）", "Title or author"))
@@ -397,7 +405,7 @@ struct CustomModelSettings: View {
     private var preset: CustomModel.Preset? { CustomModel.presets.first { $0.id == config.preset } }
 
     var body: some View {
-        Form {
+        Form { Group {
             Section {
                 Toggle(L("使用自定义模型", "Use Custom Model"), isOn: $config.enabled)
             } footer: {
@@ -443,7 +451,7 @@ struct CustomModelSettings: View {
                 }.disabled(testing)
                 if let result { Text(verbatim: result).font(.callout).foregroundStyle(.secondary) }
             }
-        }
+        }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
         .navigationTitle(L("自定义模型", "Custom Model"))
         .onChange(of: config) { _, value in value.save() }
@@ -505,7 +513,7 @@ struct LocalTranslation: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 Section {
                     LabeledContent(L("模型", "Model"), value: config.model)
                 } footer: {
@@ -526,7 +534,7 @@ struct LocalTranslation: View {
                     }
                 }
                 if let message { Section { Text(verbatim: message).foregroundStyle(.secondary) } }
-            }
+            }.paperRows() }.paperList()
             .navigationTitle(L("整本翻译", "Translate Book")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("关闭", "Close")) { running?.cancel(); dismiss() } } }
             .task { load() }
@@ -605,3 +613,175 @@ struct LocalTranslation: View {
     }
 }
 
+/// Translates the book a chapter at a time as it is read: opening a book (or reaching a chapter) queues that
+/// chapter and the next one as one server job, translated in multi-page batches so names and tone stay
+/// consistent and the prompt overhead is paid once per batch. Finished pages are then fetched a page at a time
+/// (only the ones not on this device yet) and saved as they arrive.
+/// Uses the custom model if one is on, otherwise the Folio server. On the server, a book that would use the
+/// monthly free allowance waits for the reader to agree.
+@MainActor
+final class ChapterTranslator: ObservableObject {
+    enum State: Equatable {
+        case idle
+        case working(done: Int, total: Int)
+        /// Waiting for the reader: the message explains why, `canStart` says whether a button may start it.
+        case waiting(String, canStart: Bool)
+        case failed(String)
+    }
+
+    @Published private(set) var state: State = .idle
+    private var task: Task<Void, Never>?
+    private var chapter: Int?
+    private var confirmed = false
+
+    static let autoKey = "translate.auto"
+    /// Chapters translated from the one being read: this one and the next.
+    static let ahead = 2
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        chapter = nil
+        state = .idle
+    }
+
+    /// Called when the reader opens a book or reaches another chapter. `confirmFree` is the reader's go-ahead
+    /// to spend the free book; `retry` starts again after an error.
+    func follow(_ index: Int, book: Book, volume: Volume, context: ModelContext, confirmFree: Bool = false, retry: Bool = false) {
+        if confirmFree { confirmed = true }
+        if chapter == index, task != nil, !confirmFree, !retry { return }
+        stop()
+        let chapters = Array(index..<min(index + Self.ahead, book.chapters.count))
+        guard !chapters.isEmpty, CustomModel.active != nil || CloudToken.load() != nil else { return }
+        guard !missing(in: chapters, book: book, context: context).isEmpty else { return }
+        chapter = index
+        task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let custom = CustomModel.active {
+                    try await self.translateLocally(chapters, book: book, volume: volume, context: context, config: custom)
+                } else {
+                    try await self.translateOnServer(chapters, book: book, volume: volume, context: context)
+                }
+                if self.chapter == index, case .working = self.state { self.state = .idle }
+            } catch is CancellationError {
+                return
+            } catch CloudError.signedOut {
+                CloudToken.delete()
+                if self.chapter == index { self.state = .idle }
+            } catch {
+                if self.chapter == index { self.state = .failed(error.localizedDescription) }
+            }
+            if self.chapter == index { self.task = nil }
+        }
+    }
+
+    /// Pages in these chapters that have text but no translation on this device.
+    private func missing(in chapters: [Int], book: Book, context: ModelContext) -> [Place] {
+        var pages: [Place] = []
+        for chapter in chapters {
+            let key = book.id
+            let done = ((try? context.fetch(FetchDescriptor<ChapterVersion>(
+                predicate: #Predicate { $0.bookKey == key && $0.chapter == chapter }))) ?? [])
+                .reduce(into: Set<Int>()) { $0.formUnion($1.values.keys) }
+            for (index, text) in book.chapters[chapter].paragraphs.enumerated()
+            where !done.contains(index) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                pages.append(Place(chapter, index))
+            }
+        }
+        return pages
+    }
+
+    private func translateOnServer(_ chapters: [Int], book: Book, volume: Volume, context: ModelContext) async throws {
+        // Sent as a book of just these chapters under the same title and author, so it shares the book's
+        // cache and grant; the server queues them in reading order.
+        let part = Book(id: book.id, title: book.title, author: book.author, language: book.language,
+                        chapters: chapters.map { book.chapters[$0] })
+        let api = CloudAPI()
+        state = .working(done: 0, total: 0)
+        for _ in 0..<3 {
+            var preview = try await api.submit(part, gutenbergID: volume.gutenbergID, dryRun: true)
+            if preview.missing > 0, preview.job == nil {
+                if preview.quotaExceeded == true {
+                    state = .waiting(CloudError.quotaExceeded.localizedDescription, canStart: false)
+                    return
+                }
+                if preview.usesFreeQuota && !confirmed {
+                    state = .waiting(L("翻译这本书会用掉本月的免费额度。", "Translating this book uses this month’s free book."), canStart: true)
+                    return
+                }
+                preview = try await api.submit(part, gutenbergID: volume.gutenbergID, dryRun: false)
+                Task { await CloudAccount.shared.refresh() }
+            }
+            var job = preview.job
+            var fetched = -1
+            repeat {
+                if let current = job { state = .working(done: current.done, total: current.total) }
+                // Fetch only when the server has finished more pages, and only pages not on this device.
+                if job == nil || job!.done != fetched || job!.finished {
+                    fetched = job?.done ?? 0
+                    try await collect(chapters, bookID: preview.bookId, book: book, volume: volume, context: context)
+                }
+                guard let current = job, !current.finished else { break }
+                try await Task.sleep(for: .seconds(4))
+                job = try await api.job(current.id)
+            } while true
+            if job?.status == "failed" { throw CloudError.serverFailed(job?.error ?? L("翻译失败", "Translation failed")) }
+            // A job for another part of the book may have been running; queue ours once it is done.
+            if job == nil || missing(in: chapters, book: book, context: context).isEmpty { return }
+        }
+    }
+
+    /// Downloads the translations of pages this device doesn't have yet and saves them page by page.
+    private func collect(_ chapters: [Int], bookID: Int, book: Book, volume: Volume, context: ModelContext) async throws {
+        let pages = missing(in: chapters, book: book, context: context)
+        guard !pages.isEmpty else { return }
+        let hashes = pages.map { CloudAPI.paragraphHash(book.chapters[$0.chapter].paragraphs[$0.paragraph]) }
+        let found = try await CloudAPI().translations(bookID: bookID, hashes: hashes)
+        try Task.checkCancellation()
+        var byChapter: [Int: [Int: String]] = [:]
+        for (page, hash) in zip(pages, hashes) {
+            if let text = found[hash] { byChapter[page.chapter, default: [:]][page.paragraph] = text }
+        }
+        for (chapter, values) in byChapter {
+            try save(values, chapter: chapter, name: CloudTranslation.versionName, book: book, volume: volume, context: context)
+        }
+    }
+
+    private func translateLocally(_ chapters: [Int], book: Book, volume: Volume, context: ModelContext, config: CustomModel) async throws {
+        let client = ModelClient(config: config)
+        for chapter in chapters {
+            let part = Book(id: book.id, title: book.title, author: book.author, language: book.language, chapters: [book.chapters[chapter]])
+            // Pages already translated are marked done so only the rest are sent, in batches.
+            let untranslated = Set(missing(in: [chapter], book: book, context: context).map(\.paragraph))
+            let translated = Dictionary(uniqueKeysWithValues: part.chapters[0].paragraphs.indices
+                .filter { !untranslated.contains($0) }.map { ($0, "-") })
+            let plan = TranslationPlan(book: part, done: [translated])
+            var finished = plan.alreadyDone
+            state = .working(done: finished, total: plan.total)
+            for batch in plan.batches {
+                let out = try await client.translate(batch.map(\.text), title: book.title, author: book.author)
+                try Task.checkCancellation()
+                try save(Dictionary(uniqueKeysWithValues: zip(batch.map(\.index), out)), chapter: chapter,
+                         name: LocalTranslation.versionName, book: book, volume: volume, context: context)
+                finished += batch.count
+                state = .working(done: finished, total: plan.total)
+            }
+        }
+    }
+
+    private func save(_ values: [Int: String], chapter: Int, name: String, book: Book, volume: Volume, context: ModelContext) throws {
+        let values = values.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !values.isEmpty else { return }
+        let key = book.id
+        let existing = try context.fetch(FetchDescriptor<ChapterVersion>(
+            predicate: #Predicate { $0.bookKey == key && $0.chapter == chapter && $0.name == name })).first
+        let version = existing ?? ChapterVersion(book: key, chapter: chapter, name: name)
+        if existing == nil { context.insert(version) }
+        var merged = version.values
+        merged.merge(values) { _, new in new }
+        version.payload = try JSONEncoder().encode(merged)
+        if volume.preferredVersion == nil { volume.preferredVersion = name }
+        do { try context.save() } catch { context.rollback(); throw error }
+    }
+}
