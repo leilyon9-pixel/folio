@@ -18,6 +18,11 @@ struct Reader: View {
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
     @Query private var versions: [ChapterVersion]
     @State private var selectedQuote: String?
+    /// The passage a note or looked-up word belongs to; a page can hold several passages.
+    @State private var notePlace = Place()
+    @AppStorage(TextShown.portraitKey) private var portraitText = TextShown.original.rawValue
+    @AppStorage(TextShown.landscapeKey) private var landscapeText = TextShown.both.rawValue
+    @State private var pagination = Pagination()
     @State private var quoteByPencil = false
     @State private var circleFinger = false
     @State private var forward = true
@@ -44,29 +49,108 @@ struct Reader: View {
     }
 
     private var chapter: Chapter { book.chapters[place.chapter] }
-    private var text: String { chapter.paragraphs[place.paragraph] }
     private var editions: [ChapterVersion] { versions.filter { $0.chapter == place.chapter } }
     private var edition: ChapterVersion? { editions.first { $0.name == volume.preferredVersion } ?? editions.first }
-    private var translation: String? {
-        if let edition { return edition.values[place.paragraph] }
-        return place == Place() && book.id == BookSource.sampleKey ? BookSource.openingTranslation : nil
+    private var translationName: String { edition?.name ?? L("示例译文", "Sample translation") }
+    private func translation(_ paragraph: Int) -> String? {
+        if let edition { return edition.values[paragraph] }
+        return place.chapter == 0 && paragraph == 0 && book.id == BookSource.sampleKey ? BookSource.openingTranslation : nil
     }
-    private var translated: some View {
+    /// The type size chosen in the reading options, as used in portrait.
+    private var bodySize: CGFloat { baseSize * [0.88, 1, 1.18, 1.4][min(3, max(0, typeSize))] }
+    private var shown: TextShown {
+        landscape ? TextShown(rawValue: landscapeText) ?? .both
+                  : (portraitText == TextShown.translation.rawValue ? .translation : .original)
+    }
+
+    // MARK: Pages
+
+    /// Page starts for a chapter, always measured for the portrait screen.
+    private func pageStarts(_ chapter: Int) -> [Int] {
+        pagination.starts(for: book.chapters[chapter], index: chapter, size: bodySize,
+                          page: Pagination.portraitPage, spacing: bodySize * 0.8)
+    }
+    private func pageIndex(_ starts: [Int], _ paragraph: Int) -> Int {
+        starts.lastIndex { $0 <= paragraph } ?? 0
+    }
+    /// The passages on the page that holds the current place.
+    private var page: Range<Int> {
+        let starts = pageStarts(place.chapter)
+        let index = pageIndex(starts, place.paragraph)
+        return starts[index] ..< (index + 1 < starts.count ? starts[index + 1] : chapter.paragraphs.count)
+    }
+    private func neighbor(_ offset: Int) -> Place? {
+        let starts = pageStarts(place.chapter)
+        let next = pageIndex(starts, place.paragraph) + offset
+        if starts.indices.contains(next) { return Place(place.chapter, starts[next]) }
+        let other = place.chapter + offset
+        guard book.chapters.indices.contains(other), !book.chapters[other].paragraphs.isEmpty else { return nil }
+        return Place(other, offset > 0 ? 0 : pageStarts(other).last ?? 0)
+    }
+    private var pageHasTranslation: Bool { page.contains { translation($0) != nil } }
+
+    private var noTranslation: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let translation { passage(translation, side: edition?.name ?? L("示例译文", "Sample translation")) }
-            else {
-                Text(L("本段尚无译文", "No translation for this passage yet.")).foregroundStyle(.secondary)
-                Button(L("整本翻译", "Translate Whole Book")) { sheet = .cloud }
-                Button(L("导入章节译文", "Import Chapter Translation")) { sheet = .exchange }
+            Text(L("本页尚无译文", "No translation for this page yet.")).foregroundStyle(.secondary)
+            Button(L("整本翻译", "Translate Whole Book")) { sheet = .cloud }
+            Button(L("导入章节译文", "Import Chapter Translation")) { sheet = .exchange }
+        }
+    }
+    private func originalCell(_ index: Int, size: CGFloat) -> some View {
+        passage(chapter.paragraphs[index], side: L("原文", "Original"), at: Place(place.chapter, index), size: size)
+    }
+    @ViewBuilder private func translationCell(_ index: Int, size: CGFloat) -> some View {
+        if let value = translation(index) {
+            passage(value, side: translationName, at: Place(place.chapter, index), size: size)
+        } else {
+            Text(L("本段尚无译文", "No translation for this passage yet.")).font(.system(size: size * 0.8)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The page's passages as the reader chose to show them. Side by side, each original passage lines up
+    /// with its translation.
+    @ViewBuilder private func pageText(size: CGFloat, column: CGFloat, gutter: CGFloat) -> some View {
+        let spacing = size * 0.8
+        switch shown {
+        case .original:
+            VStack(alignment: .leading, spacing: spacing) { ForEach(page, id: \.self) { originalCell($0, size: size) } }
+                .frame(width: column, alignment: .leading)
+        case .translation:
+            if pageHasTranslation {
+                VStack(alignment: .leading, spacing: spacing) { ForEach(page, id: \.self) { translationCell($0, size: size) } }
+                    .frame(width: column, alignment: .leading)
+            } else { noTranslation.frame(width: column, alignment: .leading) }
+        case .both:
+            if pageHasTranslation {
+                VStack(alignment: .leading, spacing: spacing) {
+                    ForEach(page, id: \.self) { index in
+                        HStack(alignment: .top, spacing: gutter * 2 + 1) {
+                            originalCell(index, size: size).frame(width: column, alignment: .leading)
+                            translationCell(index, size: size).frame(width: column, alignment: .leading)
+                        }
+                    }
+                }
+                .background(alignment: .leading) {
+                    Rectangle().fill(Paper.divider).frame(width: 1).padding(.leading, column + gutter)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: spacing) { ForEach(page, id: \.self) { originalCell($0, size: size) } }
+                        .frame(width: column, alignment: .leading)
+                    Rectangle().fill(Paper.divider).frame(width: 1).padding(.horizontal, gutter)
+                    noTranslation.frame(width: column, alignment: .leading)
+                }
             }
         }
     }
-    private func passage(_ value: String, side: String) -> some View {
-        CirclePassage(text: value, size: baseSize * [0.88, 1, 1.18, 1.4][min(3, max(0, typeSize))],
+
+    private func passage(_ value: String, side: String, at location: Place, size: CGFloat) -> some View {
+        CirclePassage(text: value, size: size,
                       finger: circleFinger, color: UIColor(Paper.ink), tint: UIColor(Paper.tint),
                       pronounce: { word, sentence, screenY in
                           pronunciation.play(word)
-                          let key = VocabularyEntry.identity(book: book.id, place: place, source: side, word: word, sentence: sentence)
+                          notePlace = location
+                          let key = VocabularyEntry.identity(book: book.id, place: location, source: side, word: word, sentence: sentence)
                           let tapped = WordLookup(key: key, word: word, meaning: ChineseDictionary.definition(for: word),
                                                   sentence: sentence, source: side, screenY: screenY)
                           lookup = tapped
@@ -74,6 +158,7 @@ struct Reader: View {
                       },
                       missed: { fraction in pageTap(at: fraction) }) { excerpt, pencil in
             selectedQuote = "\(side) · \(excerpt)"
+            notePlace = location
             quoteByPencil = pencil
             circleFinger = false
             sheet = .editor
@@ -83,30 +168,34 @@ struct Reader: View {
     var body: some View {
         GeometryReader { geo in
             let short = geo.size.height < 420
+            let padding: CGFloat = geo.size.width >= 750 ? 42 : 20
+            let gutter: CGFloat = short ? 14 : 26
+            // At least a status bar's height, so devices without a camera housing don't shift when it appears.
+            let topInset = max(Self.deviceTopInset ?? geo.safeAreaInsets.top, 24)
+            let content = min(geo.size.width - padding * 2, landscape ? 1220 : 640)
+            let column = shown == .both ? (content - gutter * 2 - 1) / 2 : min(content, landscape ? 760 : 640)
+            // Landscape keeps the portrait page and shrinks the type until the same passages fit.
+            let reference = Pagination.portraitPage
+            let room = geo.size.height - topInset - (short ? 24 : 60) - 24
+            let size = landscape
+                ? bodySize * min(1, max(0.55, 0.95 * ((room * column) / (reference.height * reference.width)).squareRoot()))
+                : bodySize
             VStack(spacing: 0) {
                 ZStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: short ? 12 : 24) {
-                        // The chapter title opens a chapter; later passages start straight with the text.
-                        if place.paragraph == 0 {
+                        // The chapter title opens a chapter; later pages start straight with the text.
+                        if page.lowerBound == 0 {
                             Text(chapter.title).font(.system(short ? .title3 : .largeTitle, design: .serif, weight: .semibold))
                                 .foregroundStyle(Paper.ink).padding(.bottom, short ? 4 : 12)
                         }
-                        if landscape {
-                            HStack(alignment: .top, spacing: 0) {
-                                original.frame(maxWidth: .infinity, alignment: .leading)
-                                Rectangle().fill(Paper.divider).frame(width: 1).padding(.horizontal, short ? 14 : 26)
-                                translated
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        } else {
-                            original
-                        }
+                        pageText(size: size, column: column, gutter: gutter)
                     }
-                    .frame(maxWidth: landscape ? 1220 : 640, alignment: .leading)
-                    .padding(.horizontal, geo.size.width >= 750 ? 42 : 20)
+                    // A single column sits in the middle of a wide screen, its title above it.
+                    .frame(maxWidth: shown == .both ? 1220 : column, alignment: .leading)
+                    .padding(.horizontal, padding)
                     .padding(.vertical, short ? 12 : 30)
-                    .padding(.top, Self.deviceTopInset ?? geo.safeAreaInsets.top)
+                    .padding(.top, topInset)
                     .frame(maxWidth: .infinity)
                 }
                 .ignoresSafeArea(.container, edges: .top)
@@ -121,7 +210,7 @@ struct Reader: View {
                         if CACurrentMediaTime() - PassageView.lastTap > 0.3 { pageTap(at: fraction) }
                     }
                 }
-                .id(place)
+                .id(Place(place.chapter, page.lowerBound))
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
                                         removal: .opacity))
                 }
@@ -171,13 +260,15 @@ struct Reader: View {
                 Divider()
                 HStack(spacing: 12) {
                     Button { turn(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                        .disabled(book.moved(from: place, by: -1) == nil)
-                        .accessibilityLabel(L("上一段", "Previous Passage")).keyboardShortcut(.leftArrow, modifiers: [])
-                    Text(L("第 \(place.chapter + 1) 章 · \(place.paragraph + 1) / \(chapter.paragraphs.count) 段", "Ch. \(place.chapter + 1) · \(place.paragraph + 1) / \(chapter.paragraphs.count)"))
+                        .disabled(neighbor(-1) == nil)
+                        .accessibilityLabel(L("上一页", "Previous Page")).keyboardShortcut(.leftArrow, modifiers: [])
+                    let starts = pageStarts(place.chapter)
+                    let number = pageIndex(starts, place.paragraph) + 1
+                    Text(L("第 \(place.chapter + 1) 章 · \(number) / \(starts.count) 页", "Ch. \(place.chapter + 1) · \(number) / \(starts.count)"))
                         .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                     Button { turn(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                        .disabled(book.moved(from: place, by: 1) == nil)
-                        .accessibilityLabel(L("下一段", "Next Passage")).keyboardShortcut(.rightArrow, modifiers: [])
+                        .disabled(neighbor(1) == nil)
+                        .accessibilityLabel(L("下一页", "Next Page")).keyboardShortcut(.rightArrow, modifiers: [])
                     Spacer()
                     Button { circleFinger.toggle() } label: {
                         Label(L("圈选", "Circle"), systemImage: "lasso").font(.subheadline.weight(.medium))
@@ -185,7 +276,7 @@ struct Reader: View {
                             .background(circleFinger ? Paper.card : .clear, in: Capsule())
                     }
                     .accessibilityHint(L("打开后用手指圈住文字，抬手即可写笔记", "Then circle text with your finger and lift to write a note"))
-                    Button { selectedQuote = nil; sheet = .editor } label: {
+                    Button { selectedQuote = nil; notePlace = Place(place.chapter, page.lowerBound); sheet = .editor } label: {
                         Label(L("写笔记", "Write Note"), systemImage: "square.and.pencil").font(.subheadline.weight(.medium))
                             .frame(minHeight: 44)
                     }.keyboardShortcut("n", modifiers: [.command])
@@ -215,6 +306,15 @@ struct Reader: View {
                     Picker(L("字号", "Text Size"), selection: $typeSize) {
                         ForEach(Array(ReadingOptions.sizes.enumerated()), id: \.offset) { index, name in
                             Text(name).tag(index)
+                        }
+                    }
+                    if landscape {
+                        Picker(L("显示内容", "Show"), selection: $landscapeText) {
+                            ForEach(TextShown.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) }
+                        }
+                    } else {
+                        Picker(L("显示内容", "Show"), selection: $portraitText) {
+                            ForEach([TextShown.original, .translation], id: \.rawValue) { Text($0.name).tag($0.rawValue) }
                         }
                     }
                     Picker(L("纸色", "Paper"), selection: $theme) {
@@ -253,7 +353,7 @@ struct Reader: View {
             case .notebook:
                 Notebook(book: book) { location in jump(location); sheet = nil }
             case .editor:
-                NoteEditor(book: book, place: place, selection: selectedQuote, startWithInk: quoteByPencil)
+                NoteEditor(book: book, place: notePlace, selection: selectedQuote, startWithInk: quoteByPencil)
             case .exchange:
                 ChapterFiles(book: book, index: place.chapter, volume: volume, versions: editions)
             case .gloss:
@@ -290,14 +390,13 @@ struct Reader: View {
         case .idle:
             EmptyView()
         case .working(let done, let total):
-            if translation == nil {
+            if !pageHasTranslation && shown != .original {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(total > 0 ? L("正在翻译本章… \(done) / \(total) 段", "Translating this chapter… \(done) of \(total)")
                                    : L("正在准备译文…", "Preparing the translation…"))
                         .font(.caption).monospacedDigit()
                     Spacer()
-                    if !landscape { Text(L("横屏查看对照", "Rotate to compare")).font(.caption).foregroundStyle(.secondary) }
                 }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
             }
         case .waiting(let message, let canStart):
@@ -316,12 +415,6 @@ struct Reader: View {
                 Spacer()
                 Button(L("重试", "Retry")) { translateAhead(retry: true) }.font(.caption.weight(.medium))
             }.padding(.horizontal).padding(.vertical, 6).background(Paper.card)
-        }
-    }
-
-    private var original: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            passage(text, side: L("原文", "Original"))
         }
     }
 
@@ -370,7 +463,7 @@ struct Reader: View {
     }
 
     private func turn(_ offset: Int) {
-        guard let next = book.moved(from: place, by: offset) else { return }
+        guard let next = neighbor(offset) else { return }
         forward = offset > 0
         setChrome(false)
         withAnimation(.easeOut(duration: 0.25)) { jump(next) }
@@ -1084,5 +1177,62 @@ private struct ReadingClock: View {
     private static var level: Double? {
         let value = UIDevice.current.batteryLevel
         return value < 0 ? nil : Double(value)
+    }
+}
+
+/// What the page shows: the original, the translation, or both side by side (landscape only).
+enum TextShown: String, CaseIterable {
+    case both, original, translation
+    static let portraitKey = "reader.portraitText"
+    static let landscapeKey = "reader.landscapeText"
+
+    var name: String {
+        switch self {
+        case .both: L("原文与译文", "Original and Translation")
+        case .original: L("只看原文", "Original Only")
+        case .translation: L("只看译文", "Translation Only")
+        }
+    }
+}
+
+/// Splits chapters into pages that fill a portrait screen. Pages are always measured for portrait, so a page
+/// holds the same passages in either orientation; landscape shrinks the type to fit them.
+@MainActor final class Pagination {
+    private var cache: [String: [Int]] = [:]
+
+    /// The text area of a portrait page on this device, whichever way it is held now.
+    static var portraitPage: CGSize {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        let screen = window?.windowScene?.screen.bounds.size ?? CGSize(width: 390, height: 844)
+        let width = min(screen.width, screen.height), height = max(screen.width, screen.height)
+        let insets = window?.safeAreaInsets ?? .zero
+        let top = max(insets.top, insets.left, insets.right)
+        let bottom: CGFloat = top > 24 ? 34 : 0
+        // Margins, the page's top and bottom padding, and the clock row.
+        return CGSize(width: min(width - (width >= 750 ? 84 : 40), 640), height: height - top - bottom - 60 - 24)
+    }
+
+    func starts(for chapter: Chapter, index: Int, size: CGFloat, page: CGSize, spacing: CGFloat) -> [Int] {
+        let key = "\(index)|\(size)|\(page.width)|\(page.height)"
+        if let known = cache[key] { return known }
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 8
+        let font = UIFont(name: "Georgia", size: size) ?? .systemFont(ofSize: size)
+        // The chapter title sits above the first page's text.
+        let title = UIFont.preferredFont(forTextStyle: .largeTitle).lineHeight + 36
+        var starts = [0]
+        var used = title
+        for (number, paragraph) in chapter.paragraphs.enumerated() {
+            let height = ceil((paragraph as NSString).boundingRect(
+                with: CGSize(width: page.width, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font, .paragraphStyle: style], context: nil).height)
+            if number == starts.last! { used += height; continue }
+            // A passage taller than a page gets a page of its own and scrolls.
+            if used + spacing + height > page.height { starts.append(number); used = height }
+            else { used += spacing + height }
+        }
+        cache[key] = starts
+        return starts
     }
 }
