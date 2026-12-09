@@ -2,16 +2,23 @@ import Foundation
 import CryptoKit
 import Security
 
-/// Client for the Folio backend (server/ in this repository): sign-in, word glosses,
-/// whole-book translation, and the public-domain catalog.
+/// Client for the Folio backend: sign-in, word glosses, whole-book translation, and the public-domain catalog.
 public struct CloudAPI: Sendable {
-    /// Plain HTTP on the server's IP while there is no domain; switch to https:// once there is one.
-    public static let defaultServer = "http://your-server.example.com"
+    /// The server the app was built for: the `FolioServer` Info.plist key, set from `FOLIO_SERVER` in Config/.
+    /// Empty in the open-source build, which runs standalone.
+    public static let configuredServer: String = {
+        let value = Bundle.main.object(forInfoDictionaryKey: "FolioServer") as? String ?? ""
+        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }()
     public static let serverKey = "cloud.server"
+
+    /// Whether this build has a server. Without one, every cloud feature is hidden.
+    public static var isConfigured: Bool { URL(string: configuredServer)?.host != nil }
 
     public static var server: URL {
         let stored = UserDefaults.standard.string(forKey: serverKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(string: stored?.isEmpty == false ? stored! : defaultServer) ?? URL(string: defaultServer)!
+        let address = stored?.isEmpty == false ? stored! : configuredServer
+        return URL(string: address) ?? URL(string: "https://folio.invalid")!
     }
 
     public let base: URL
@@ -272,7 +279,9 @@ public enum CloudToken {
         kSecAttrAccount as String: "session"
     ]
 
+    /// The session token, or nil when signed out or when the build has no server (standalone).
     public static func load() -> String? {
+        guard CloudAPI.isConfigured else { return nil }
         var lookup = query
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne

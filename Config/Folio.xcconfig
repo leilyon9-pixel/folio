@@ -1,0 +1,16 @@
+// Build settings shared by every build of Folio.
+//
+// The open-source build is the standalone app: no account, no subscription, no public-domain
+// library. Word lookup, notes, imported translations and your own model API key all work.
+//
+// To sign with your own team, or to connect a Folio server, copy Private.example.xcconfig to
+// Private.xcconfig in this folder and fill it in. Private.xcconfig is not committed.
+
+PRODUCT_BUNDLE_IDENTIFIER = com.example.folio
+DEVELOPMENT_TEAM =
+CODE_SIGN_ENTITLEMENTS =
+
+// The Folio server's address. Empty: the app runs standalone and hides every cloud feature.
+FOLIO_SERVER =
+
+#include? "Private.xcconfig"

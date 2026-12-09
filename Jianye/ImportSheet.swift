@@ -18,11 +18,13 @@ struct ImportSheet: View {
                     Button { picking = true } label: { Label(L("从「文件」选择", "Choose from Files"), systemImage: "folder") }
                 } footer: { Text(L("支持无加密的 EPUB、MOBI 和 TXT（单本最大 32 MB），以及 PDF（最大 300 MB，按原版式翻页阅读）。",
                                    "DRM-free EPUB, MOBI and TXT files up to 32 MB, and PDFs up to 300 MB, read page by page in their original layout.")) }
-                Section {
-                    NavigationLink { CatalogSearch(onOpen: onOpen) } label: {
-                        Label(L("公版书库", "Public-Domain Library"), systemImage: "building.columns")
-                    }
-                } footer: { Text(L("四万多本无版权的英文经典，可直接下载，已有译文的书不占翻译额度。", "Over 40,000 public-domain English classics. Books that already have translations don’t use your allowance.")) }
+                if CloudAPI.isConfigured {
+                    Section {
+                        NavigationLink { CatalogSearch(onOpen: onOpen) } label: {
+                            Label(L("公版书库", "Public-Domain Library"), systemImage: "building.columns")
+                        }
+                    } footer: { Text(L("四万多本无版权的英文经典，可直接下载，已有译文的书不占翻译额度。", "Over 40,000 public-domain English classics. Books that already have translations don’t use your allowance.")) }
+                }
                 if let message {
                     Section { Label(message, systemImage: "exclamationmark.circle").font(.callout) }
                 }

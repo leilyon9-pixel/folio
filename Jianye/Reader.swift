@@ -376,8 +376,14 @@ struct Reader: View {
             case .cloud:
                 if let custom = CustomModel.active {
                     LocalTranslation(volume: volume, book: book, config: custom)
-                } else {
+                } else if CloudAPI.isConfigured {
                     CloudTranslation(volume: volume, book: book)
+                } else {
+                    // Standalone: whole-book translation runs on the reader's own model, so set one up first.
+                    NavigationStack {
+                        CloudSettings()
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("完成", "Done")) { sheet = nil } } }
+                    }
                 }
             }
         }

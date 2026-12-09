@@ -3,3 +3,9 @@ DerivedData/
 .build/
 xcuserdata/
 *.xcuserstate
+
+# Private build settings: team, bundle ID, server address
+Config/Private.xcconfig
+
+# The backend is kept out of the public repository
+server/

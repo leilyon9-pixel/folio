@@ -8,7 +8,7 @@ import ReaderKit
 @MainActor
 final class CloudAccount: ObservableObject {
     static let shared = CloudAccount()
-    static let productID = "app.jianye.reader.monthly"
+    static var productID: String { (Bundle.main.bundleIdentifier ?? "folio") + ".monthly" }
 
     @Published private(set) var profile: CloudAPI.Profile?
     @Published private(set) var product: Product?
@@ -128,7 +128,8 @@ struct CloudSettings: View {
                 Text(L("填入自己的大模型 API Key 后，本句释义和整本翻译直接调用你的模型，无需登录。",
                        "With your own model API key, explanations and whole-book translation call your model directly. No sign-in needed."))
             }
-            if let profile = account.profile {
+            if !CloudAPI.isConfigured {
+            } else if let profile = account.profile {
                 Section(L("账户", "Account")) {
                     LabeledContent(L("身份", "Status"), value: status(profile))
                     if !profile.quota.unlimited {
@@ -177,27 +178,37 @@ struct CloudSettings: View {
             Section {
                 Toggle(L("阅读时自动翻译", "Translate While Reading"), isOn: $autoTranslate)
             } footer: {
-                Text(L("打开一本书就开始翻译当前这一章，并提前翻好下一章；翻好的页陆续出现（横屏对照显示）。只翻你读到的章节，节省用量。免费用户第一次翻译某本书前会先询问，因为会用掉本月的免费额度。",
-                       "Opening a book starts translating the current chapter and the next one; pages appear as they’re done (side by side in landscape). Only chapters you reach are translated. Free accounts are asked before a book uses the monthly free translation."))
+                if CloudAPI.isConfigured {
+                    Text(L("打开一本书就开始翻译当前这一章，并提前翻好下一章；翻好的页陆续出现（横屏对照显示）。只翻你读到的章节，节省用量。免费用户第一次翻译某本书前会先询问，因为会用掉本月的免费额度。",
+                           "Opening a book starts translating the current chapter and the next one; pages appear as they’re done (side by side in landscape). Only chapters you reach are translated. Free accounts are asked before a book uses the monthly free translation."))
+                } else {
+                    Text(L("设置自定义模型后，打开一本书就用它翻译当前这一章，并提前翻好下一章；翻好的页陆续出现（横屏对照显示）。只翻你读到的章节，节省用量。",
+                           "With a custom model set, opening a book translates the current chapter and the next one with it; pages appear as they’re done (side by side in landscape). Only chapters you reach are translated."))
+                }
             }
             Section {
                 Toggle(L("点词时自动获取本句释义", "Explain on Tap"), isOn: $automatic)
             } footer: {
-                Text(L("本句释义会把所点的单词和它所在的句子发送到自定义模型（如已设置）或一页的服务器。",
-                       "Explanations send the tapped word and its sentence to your custom model if set, otherwise to Folio’s server."))
+                Text(CloudAPI.isConfigured
+                     ? L("本句释义会把所点的单词和它所在的句子发送到自定义模型（如已设置）或一页的服务器。",
+                         "Explanations send the tapped word and its sentence to your custom model if set, otherwise to Folio’s server.")
+                     : L("本句释义会把所点的单词和它所在的句子发送到你设置的自定义模型。",
+                         "Explanations send the tapped word and its sentence to your custom model."))
             }
-            Section {
-                TextField(CloudAPI.defaultServer, text: $server)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            } header: { Text(L("服务器", "Server")) } footer: {
-                Text(L("测试用。留空使用默认地址。", "For testing. Leave empty for the default."))
+            if CloudAPI.isConfigured {
+                Section {
+                    TextField(CloudAPI.configuredServer, text: $server)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                } header: { Text(L("服务器", "Server")) } footer: {
+                    Text(L("测试用。留空使用默认地址。", "For testing. Leave empty for the default."))
+                }
             }
             if let message = account.message {
                 Section { Text(verbatim: message).font(.callout).foregroundStyle(.secondary) }
             }
         }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
-        .navigationTitle(L("账户与云端", "Account & Cloud"))
+        .navigationTitle(CloudAPI.isConfigured ? L("账户与云端", "Account & Cloud") : L("AI 模型", "AI Model"))
         .task { await account.refresh() }
     }
 
@@ -409,8 +420,11 @@ struct CustomModelSettings: View {
             Section {
                 Toggle(L("使用自定义模型", "Use Custom Model"), isOn: $config.enabled)
             } footer: {
-                Text(L("打开后，本句释义和整本翻译都直接调用这里的模型，不经过一页的服务器，费用由你的模型服务商收取。",
-                       "When on, explanations and whole-book translation call this model directly, not Folio’s server. Your provider bills you."))
+                Text(CloudAPI.isConfigured
+                     ? L("打开后，本句释义和整本翻译都直接调用这里的模型，不经过一页的服务器，费用由你的模型服务商收取。",
+                         "When on, explanations and whole-book translation call this model directly, not Folio’s server. Your provider bills you.")
+                     : L("打开后，本句释义和整本翻译都直接调用这里的模型，费用由你的模型服务商收取。",
+                         "When on, explanations and whole-book translation call this model directly. Your provider bills you."))
             }
             Section(L("模型", "Model")) {
                 Picker(L("服务商", "Provider"), selection: Binding(get: { config.preset }, set: choose)) {

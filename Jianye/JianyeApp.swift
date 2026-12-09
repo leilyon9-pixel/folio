@@ -354,10 +354,13 @@ struct AppSettings: View {
                 }
             }
             Section {
-                NavigationLink(L("账户与云端", "Account & Cloud")) { CloudSettings() }
+                NavigationLink(CloudAPI.isConfigured ? L("账户与云端", "Account & Cloud") : L("AI 模型", "AI Model")) { CloudSettings() }
             } footer: {
-                Text(L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
-                       "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books."))
+                Text(CloudAPI.isConfigured
+                     ? L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
+                         "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books.")
+                     : L("填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
+                         "Add your own model API key to explain words in context and translate whole books."))
             }
         }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
