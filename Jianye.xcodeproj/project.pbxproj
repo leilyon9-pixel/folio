@@ -22,6 +22,10 @@
 			isa = PBXBuildFile;
 			fileRef = A18E000000000000000000E0;
 		};
+		A18E0000000000000000F002 /* PDFReading.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A18E0000000000000000F001;
+		};
 		A18E000000000000000000CB /* ImportSheet.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = A18E00000000000000000067;
@@ -81,6 +85,12 @@
 			isa = PBXFileReference;
 			lastKnownFileType = text.plist.entitlements;
 			path = "Jianye.entitlements";
+			sourceTree = "<group>";
+		};
+		A18E0000000000000000F001 /* PDFReading.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "PDFReading.swift";
 			sourceTree = "<group>";
 		};
 		A18E00000000000000000067 /* ImportSheet.swift */ = {
@@ -175,6 +185,7 @@
 				A18E00000000000000000065,
 				A18E00000000000000000066,
 				A18E00000000000000000067,
+				A18E0000000000000000F001,
 				A18E000000000000000000E0,
 				A18E000000000000000000E2,
 				A18E00000000000000000068,
@@ -265,6 +276,7 @@
 				A18E000000000000000000C9,
 				A18E000000000000000000CA,
 				A18E000000000000000000CB,
+				A18E0000000000000000F002,
 				A18E000000000000000000E1,
 				A18E000000000000000000CC,
 				A18E000000000000000000CD,

@@ -54,12 +54,14 @@ extension Book {
 }
 
 public enum BookError: LocalizedError {
-    case empty, unsupported, tooLarge, encoding, invalidEPUB, invalidLink, download
+    case empty, unsupported, tooLarge, encoding, invalidEPUB, invalidMOBI, protected, invalidLink, download
 
     public var errorDescription: String? {
         switch self {
-        case .empty: return L("没有找到可阅读的文字。请选用文字版 EPUB 或 TXT。", "No readable text was found. Choose a text-based EPUB or TXT.")
-        case .unsupported: return L("请选择无加密的 EPUB 文件或 TXT 文本。", "Choose a DRM-free EPUB or a TXT file.")
+        case .empty: return L("没有找到可阅读的文字。请选用文字版 EPUB、MOBI 或 TXT。", "No readable text was found. Choose a text-based EPUB, MOBI or TXT.")
+        case .unsupported: return L("请选择无加密的 EPUB、MOBI、PDF 文件或 TXT 文本。", "Choose a DRM-free EPUB, MOBI or PDF, or a TXT file.")
+        case .invalidMOBI: return L("MOBI 的正文无法读取。请检查文件是否完整。", "The MOBI contents could not be read. Check that the file is complete.")
+        case .protected: return L("这本书受 DRM 保护，无法导入。请使用无加密的版本。", "This book is DRM-protected and can’t be imported. Use a DRM-free copy.")
         case .tooLarge: return L("这本书超过导入容量。请使用较小的文字版文件。", "This book is too large to import. Use a smaller text-based file.")
         case .encoding: return L("无法识别文字编码。请将 TXT 另存为 UTF-8 后再导入。", "Unrecognized text encoding. Save the TXT as UTF-8 and import it again.")
         case .invalidEPUB: return L("EPUB 的目录或正文无法读取。请检查文件是否完整或受 DRM 保护。", "The EPUB contents could not be read. Check that the file is complete and not DRM-protected.")

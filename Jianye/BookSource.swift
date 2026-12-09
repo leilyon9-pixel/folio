@@ -49,6 +49,9 @@ enum BookSource {
         if data.starts(with: [0x50, 0x4b, 0x03, 0x04]) {
             return try EPUBImport.book(data: data, id: id, fallbackTitle: title)
         }
+        if MOBIImport.matches(data) {
+            return try MOBIImport.book(data: data, id: id, fallbackTitle: title)
+        }
         guard (name as NSString).pathExtension.lowercased() == "txt" else { throw BookError.unsupported }
         var text = TextImport.normalized(try TextImport.decode(data))
         if let start = text.range(of: #"(?im)^\*{3}\s*START OF (?:THIS|THE) PROJECT GUTENBERG[^\n]*"#,

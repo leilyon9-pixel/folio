@@ -200,14 +200,15 @@ struct Reader: View {
                     .frame(maxWidth: .infinity)
                 }
                 .ignoresSafeArea(.container, edges: .top)
-                // Taps on the page outside the text (margins, blank space) turn pages by side.
+                // Taps on the page outside the text (margins, blank space) go to `pageTap`.
                 .contentShape(Rectangle())
                 .onTapGesture(coordinateSpace: .global) { point in
                     let frame = geo.frame(in: .global)
                     let fraction = (point.x - frame.minX) / max(frame.width, 1)
-                    // A tap on the passage itself is handled by the passage (word lookup or page turn);
-                    // wait a turn of the run loop so it can claim the tap first.
-                    DispatchQueue.main.async {
+                    // A tap on the passage itself is handled by the passage (word lookup or page tap).
+                    // Its recognizer waits for the hold gesture to fail, so it can land a moment after
+                    // this one; wait briefly so it can claim the tap first.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                         if CACurrentMediaTime() - PassageView.lastTap > 0.3 { pageTap(at: fraction) }
                     }
                 }
@@ -218,7 +219,8 @@ struct Reader: View {
                 .clipped()
                 .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
                     let dx = drag.translation.width, dy = drag.translation.height
-                    // Swipe left for the next passage, right for the previous one; vertical drags scroll.
+                    // Swipe left for the next page, right for the previous one; vertical drags scroll.
+                    // Not while marking or circling text, which also drags across the page.
                     guard !circleFinger, CACurrentMediaTime() - PassageView.lastSelection > 0.5,
                           abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
                     turn(dx < 0 ? 1 : -1)
@@ -491,12 +493,27 @@ struct Reader: View {
         withAnimation(.easeOut(duration: 0.2)) { chrome = shown }
     }
 
-    /// A tap that hits no word: the left third of the screen goes back, the right third goes forward,
-    /// and the middle shows or hides the navigation and bottom bar. An open word card is closed first instead.
+    /// The width of the strip along each side of the screen where a tap turns the page.
+    private static let turnEdge: CGFloat = 0.25
+
+    /// When `pageTap` last acted, so one tap reported by both the passage and the page counts once.
+    private static var lastPageTap: CFTimeInterval = 0
+
+    /// A tap that hits no word. One tap does exactly one thing, in this order:
+    /// 1. dismiss whatever is open (a word card, a text mark, the menus);
+    /// 2. in the strip along the left or right edge, turn the page;
+    /// 3. anywhere else, show the menus.
+    /// Swiping left or right also turns pages.
     private func pageTap(at fraction: CGFloat) {
+        let now = CACurrentMediaTime()
+        guard now - Self.lastPageTap > 0.35 else { return }
+        Self.lastPageTap = now
         if lookup != nil { lookup = nil; return }
+        if PassageView.clearAnyMark() { return }
         guard !circleFinger else { return }
-        if fraction < 1.0 / 3 { turn(-1) } else if fraction > 2.0 / 3 { turn(1) } else { setChrome(!chrome) }
+        // While the menus show, a tap only hides them; it never also turns the page.
+        if chrome { setChrome(false); return }
+        if fraction < Self.turnEdge { turn(-1) } else if fraction > 1 - Self.turnEdge { turn(1) } else { setChrome(true) }
     }
 
     private func jump(_ location: Place) {
@@ -1007,8 +1024,17 @@ private final class PassageView: UITextView, UIEditMenuInteractionDelegate {
     var missed: ((CGFloat) -> Void)?
     /// When a passage last handled a tap, so the page-level tap handler can stand aside.
     static var lastTap: CFTimeInterval = 0
-    /// When a finger last marked text, so the page-level swipe doesn't also turn the page.
+    /// When a finger or Pencil last marked text, so the page-level swipe doesn't also turn the page.
     static var lastSelection: CFTimeInterval = 0
+    /// The passage holding the current mark, so a tap elsewhere on the page can clear it.
+    private static weak var markedPassage: PassageView?
+
+    /// Clears a mark on any passage; returns whether there was one.
+    static func clearAnyMark() -> Bool {
+        guard let view = markedPassage, view.marked != nil else { return false }
+        view.clearMark()
+        return true
+    }
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(readWord(_:)))
     /// Hold a word to start marking: drag to extend the mark word by word, or draw a loop to mark what it
     /// encloses. On lift a menu offers “Write Note” and “Copy”.
@@ -1086,8 +1112,8 @@ private final class PassageView: UITextView, UIEditMenuInteractionDelegate {
 
     @objc private func readWord(_ gesture: UITapGestureRecognizer) {
         PassageView.lastTap = CACurrentMediaTime()
-        // A tap while text is marked just clears the mark.
-        if marked != nil { clearMark(); return }
+        // A tap while text is marked (in this passage or another) just clears the mark.
+        if PassageView.clearAnyMark() { return }
         let point = gesture.location(in: self)
         let layout = layoutManager
         layout.ensureLayout(for: textContainer)
@@ -1104,6 +1130,7 @@ private final class PassageView: UITextView, UIEditMenuInteractionDelegate {
     }
 
     @objc private func track(_ gesture: LoopGesture) {
+        PassageView.lastSelection = CACurrentMediaTime()
         let path = gesture.path
         trace.path = path.cgPath
         guard gesture.state == .ended || gesture.state == .cancelled else { return }
@@ -1180,7 +1207,12 @@ private final class PassageView: UITextView, UIEditMenuInteractionDelegate {
         let length = textStorage.length
         textStorage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: length))
         marked = range.flatMap { $0.length > 0 && NSMaxRange($0) <= length ? $0 : nil }
-        if let marked { textStorage.addAttribute(.backgroundColor, value: markColor, range: marked) }
+        if let marked {
+            textStorage.addAttribute(.backgroundColor, value: markColor, range: marked)
+            // One mark on the page at a time.
+            if PassageView.markedPassage !== self { _ = PassageView.clearAnyMark() }
+            PassageView.markedPassage = self
+        }
         placeHandles()
     }
 
