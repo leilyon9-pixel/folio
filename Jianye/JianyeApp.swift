@@ -146,8 +146,7 @@ struct Bookshelf: View {
                                     if !current.author.isEmpty {
                                         Text(current.author).font(.subheadline).foregroundStyle(.secondary)
                                     }
-                                    Text(L("第 \(current.chapterIndex + 1) 章 · 第 \(current.passageIndex + 1) 段",
-                                           "Chapter \(current.chapterIndex + 1) · Passage \(current.passageIndex + 1)"))
+                                    Text(shelfPlace(current))
                                         .font(.subheadline.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Label(L("继续阅读", "Resume"), systemImage: "book.pages").font(.subheadline.weight(.medium))
@@ -173,8 +172,10 @@ struct Bookshelf: View {
                                     BookCover(volume: volume).frame(width: 40, height: 61)
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(volume.shownTitle).font(.headline)
-                                        Text(L("\(volume.chapterCount) 个章节",
-                                               volume.chapterCount == 1 ? "1 chapter" : "\(volume.chapterCount) chapters"))
+                                        Text(volume.isPDF
+                                             ? L("PDF · \(volume.chapterCount) 页", "PDF · \(volume.chapterCount) pages")
+                                             : L("\(volume.chapterCount) 个章节",
+                                                 volume.chapterCount == 1 ? "1 chapter" : "\(volume.chapterCount) chapters"))
                                             .font(.subheadline).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -310,6 +311,18 @@ struct Profile: View {
     }
 }
 
+/// Where a book was left, by page once the reader has measured it.
+private func shelfPlace(_ volume: Volume) -> String {
+    if volume.isPDF {
+        return L("第 \(volume.chapterIndex + 1) / \(volume.chapterCount) 页", "Page \(volume.chapterIndex + 1) of \(volume.chapterCount)")
+    }
+    let chapter = volume.chapterIndex + 1
+    if let left = PageMemory.load(key: volume.key) {
+        return L("第 \(chapter) 章 · 第 \(left.page) / \(left.count) 页", "Chapter \(chapter) · Page \(left.page) of \(left.count)")
+    }
+    return L("第 \(chapter) 章 · 第 \(volume.passageIndex + 1) 段", "Chapter \(chapter) · Passage \(volume.passageIndex + 1)")
+}
+
 struct AppSettings: View {
     @AppStorage(UILanguage.storageKey) private var language = UILanguage.system.rawValue
     @AppStorage("reader.typeSize") private var typeSize = 1
@@ -341,10 +354,13 @@ struct AppSettings: View {
                 }
             }
             Section {
-                NavigationLink(L("账户与云端", "Account & Cloud")) { CloudSettings() }
+                NavigationLink(CloudAPI.isConfigured ? L("账户与云端", "Account & Cloud") : L("AI 模型", "AI Model")) { CloudSettings() }
             } footer: {
-                Text(L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
-                       "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books."))
+                Text(CloudAPI.isConfigured
+                     ? L("登录一页账户，或填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
+                         "Sign in to Folio, or add your own model API key, to explain words in context and translate whole books.")
+                     : L("填入自己的大模型 API Key，即可使用本句释义和整本翻译。",
+                         "Add your own model API key to explain words in context and translate whole books."))
             }
         }.paperRows() }
         .scrollContentBackground(.hidden).background(Paper.background)
@@ -356,6 +372,7 @@ extension Bookshelf {
     private func remove(_ volume: Volume) {
         let key = volume.key
         let folder = NotePDF.folder(title: volume.title, key: key)
+        let pdf = volume.isPDF ? PDFLibrary.file(key) : nil
         do {
             try context.delete(model: MarginNote.self, where: #Predicate { $0.bookKey == key })
             try context.delete(model: ChapterVersion.self, where: #Predicate { $0.bookKey == key })
@@ -367,6 +384,7 @@ extension Bookshelf {
             return
         }
         try? FileManager.default.removeItem(at: folder)
+        if let pdf { try? FileManager.default.removeItem(at: pdf) }
     }
 }
 
@@ -379,7 +397,7 @@ struct BookCover: View {
             } else {
                 ZStack {
                     Paper.cover
-                    Image(systemName: "book.closed").font(.title3).foregroundStyle(.white)
+                    Image(systemName: volume.isPDF ? "doc.richtext" : "book.closed").font(.title3).foregroundStyle(.white)
                 }
             }
         }
@@ -395,7 +413,8 @@ private struct BookDestination: View {
     @State private var error: String?
     var body: some View {
         Group {
-            if let book { Reader(volume: volume, book: book) }
+            if volume.isPDF { PDFReader(volume: volume) }
+            else if let book { Reader(volume: volume, book: book) }
             else if let error { ContentUnavailableView(L("无法打开书籍", "Couldn’t Open Book"), systemImage: "book.closed", description: Text(error)) }
             else { ProgressView(L("打开书籍…", "Opening book…")) }
         }
@@ -403,6 +422,7 @@ private struct BookDestination: View {
         // Leaving the reader returns the next launch to the shelf; quitting from inside it does not.
         .onDisappear { ReadingSession.close() }
         .task(id: volume.key) {
+            guard !volume.isPDF else { return }
             do { book = try volume.open() } catch { self.error = error.localizedDescription }
         }
     }

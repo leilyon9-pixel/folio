@@ -47,6 +47,23 @@ import CryptoKit
     /// Set for books from the public-domain library, so the server can treat them as public domain.
     var gutenbergID: Int?
     @Attribute(.externalStorage) var content: Data
+    /// "pdf" for books read as fixed pages; nil for books read as passages. For a PDF, chapterCount is its page
+    /// count and chapterIndex the page last read.
+    var format: String? = nil
+
+    var isPDF: Bool { format == "pdf" }
+
+    init(pdf item: PDFLibrary.Imported) {
+        key = item.key
+        title = item.title
+        author = item.author
+        chapterCount = item.pages
+        chapterIndex = 0
+        passageIndex = 0
+        lastOpened = .now
+        content = Data()
+        format = "pdf"
+    }
 
     init(_ book: Book) throws {
         key = book.id

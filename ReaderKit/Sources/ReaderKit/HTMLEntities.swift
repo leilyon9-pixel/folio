@@ -24,6 +24,30 @@ enum HTMLEntities {
         return result
     }
 
+    private static let reference = try! NSRegularExpression(pattern: "&(#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+    /// Replaces named and numeric character references with the characters they stand for,
+    /// for markup read without an XML parser. Unknown names are kept as written.
+    static func decoded(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let source = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in reference.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            let name = source.substring(with: match.range(at: 1))
+            let value: Int?
+            if name.hasPrefix("#x") || name.hasPrefix("#X") { value = Int(name.dropFirst(2), radix: 16) }
+            else if name.hasPrefix("#") { value = Int(name.dropFirst()) }
+            else { value = table[name] ?? ["amp": 38, "lt": 60, "gt": 62, "quot": 34, "apos": 39][name] }
+            guard let value, let scalar = Unicode.Scalar(value) else { continue }
+            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            result.unicodeScalars.append(scalar)
+            cursor = NSMaxRange(match.range)
+        }
+        result += source.substring(from: cursor)
+        return result
+    }
+
     // HTML 4 / XHTML 1.0 named character references.
     static let table: [String: Int] = [
         "nbsp": 160, "iexcl": 161, "cent": 162, "pound": 163, "curren": 164, "yen": 165, "brvbar": 166,

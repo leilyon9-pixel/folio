@@ -1,0 +1,12 @@
+// Copy to Private.xcconfig (not committed) and fill in what you need.
+
+// Your Apple developer team and a bundle identifier of your own.
+DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = com.yourname.folio
+
+// Optional: a Folio server, which turns on sign-in, subscriptions, the public-domain library and
+// server translation. In xcconfig files `//` starts a comment, so write the slashes as `/$()/`.
+// FOLIO_SERVER = https:/$()/folio.example.com
+
+// Sign in with Apple needs a paid developer team and this entitlement.
+// CODE_SIGN_ENTITLEMENTS = Jianye/Jianye.entitlements
